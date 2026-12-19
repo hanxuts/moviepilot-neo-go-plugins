@@ -9,9 +9,19 @@ on:
         default: "plugins-dist"
         type: string
       plugins:
-        description: "待发布的插件目录名（逗号分隔，留空表示发布全部 8 款官方插件）"
+        description: "待发布的插件目录名（逗号分隔，留空表示发布全部 9 款插件）"
         required: false
         default: ""
+        type: string
+      core_repository:
+        description: "包含插件纠正协议的主程序仓库"
+        required: false
+        default: "4Nest/moviepilot-neo-go"
+        type: string
+      core_ref:
+        description: "主程序分支或提交（CTMDbA 需要 metadata.tmdb / media.correct 支持）"
+        required: false
+        default: "main"
         type: string
 
 permissions:
@@ -34,8 +44,8 @@ jobs:
       - name: Checkout core mp-neo CLI (for plugin pack & pubkey verification)
         uses: actions/checkout@v7
         with:
-          repository: 4Nest/moviepilot-neo-go
-          ref: main
+          repository: ${{ inputs.core_repository || '4Nest/moviepilot-neo-go' }}
+          ref: ${{ inputs.core_ref || 'main' }}
           path: _core
           fetch-depth: 1
 
@@ -53,6 +63,9 @@ jobs:
 
       - name: Install UI build tools
         run: npm ci
+
+      - name: Use checked-out public plugin SDK
+        run: go work edit -dropuse=../moviepilot-neo-go/pkg/pluginsdk -use=./_core/pkg/pluginsdk
 
       - name: Build mp-neo CLI from core repo
         run: |
@@ -113,7 +126,7 @@ jobs:
           if [ -n "$INPUT_PLUGINS" ]; then
             IFS=',' read -ra TARGET_PLUGINS <<< "$INPUT_PLUGINS"
           else
-            TARGET_PLUGINS=(autosignin doubanrankplus embyusermanager feishuwebhook ranksubscribe seedcleaner smartrename wechatforward)
+            TARGET_PLUGINS=(autosignin curetmdbanime doubanrankplus embyusermanager feishuwebhook ranksubscribe seedcleaner smartrename wechatforward)
           fi
 
           for raw in "${TARGET_PLUGINS[@]}"; do

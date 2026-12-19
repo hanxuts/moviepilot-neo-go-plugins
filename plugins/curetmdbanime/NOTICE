@@ -1,0 +1,11 @@
+CureTMDbAnime / CTMDbA native Go port
+
+Correction behavior adapted from Attente's CureTMDbAnime 3.1.4:
+https://github.com/wikrin/MoviePilot-Plugins/tree/main/plugins.v3/curetmdbanime
+GPL-3.0-only; see COPYING.GPLv3 and internal/correction/LICENSE.
+
+Native splitting and reference behavior adapted from:
+https://github.com/wikrin/CureTMDbAnime
+AGPL-3.0-only; see LICENSE and internal/series/LICENSE.
+
+The combined plugin is distributed under AGPLv3, consistent with GPLv3 section 13.

@@ -13,6 +13,7 @@
 | 插件目录 | 插件 ID | 功能简介 |
 | --- | --- | --- |
 | `plugins/autosignin` | `AutoSignIn` | PT 站点每日自动签到、Cookie 失效告警与登录态保活 |
+| `plugins/curetmdbanime` | `CureTMDbAnime` | TMDb 番剧自动分季、搜索/订阅/整理季集纠正与映射审计 |
 | `plugins/doubanrankplus` | `DoubanRankPlus` | 豆瓣榜单 Plus 定时同步与智能自动订阅 |
 | `plugins/embyusermanager` | `EmbyUserManager` | Emby 用户自助管理、延期审批与通知联动 |
 | `plugins/feishuwebhook` | `FeishuWebhook` | 飞书机器人卡片通知、审批回调与事件推送 |
@@ -20,6 +21,8 @@
 | `plugins/seedcleaner` | `SeedCleaner` | 基于云盘/整理状态的安全自动辅种与做种清理 |
 | `plugins/smartrename` | `SmartRename` | 规则驱动的智能重命名与模板沙盒推演 |
 | `plugins/wechatforward` | `WeChatForward` | 企业微信消息转发与交互指令路由 |
+
+`CureTMDbAnime` 需要主程序支持 `metadata.tmdb` 与 `media.correct` Hook；旧版主程序不会启用该插件。
 
 ## 本地开发与校验
 
