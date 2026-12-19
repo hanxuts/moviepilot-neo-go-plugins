@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "type": "module",
   "scripts": {
-    "build:ui": "for p in autosignin curetmdbanime doubanrankplus embyusermanager feishuwebhook ranksubscribe seedcleaner smartrename wechatforward; do (cd plugins/$p/ui && npm run build) || exit 1; done"
+    "build:ui": "for dir in plugins/*/ui; do [ -f \"$dir/package.json\" ] || continue; (cd \"$dir\" && npm run build) || exit 1; done"
   },
   "devDependencies": {
     "typescript": "^5.9.3",

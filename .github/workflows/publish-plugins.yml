@@ -9,14 +9,14 @@ on:
         default: "plugins-dist"
         type: string
       plugins:
-        description: "待发布的插件目录名（逗号分隔，留空表示发布全部 9 款插件）"
+        description: "待发布的插件目录名（逗号分隔，留空表示发布全部现有插件）"
         required: false
         default: ""
         type: string
       core_repository:
-        description: "包含插件纠正协议的主程序仓库"
+        description: "包含插件纠正协议的主程序仓库（留空使用当前仓库所属账号的同名仓库）"
         required: false
-        default: "4Nest/moviepilot-neo-go"
+        default: ""
         type: string
       core_ref:
         description: "主程序分支或提交（CTMDbA 需要 metadata.tmdb / media.correct 支持）"
@@ -44,7 +44,7 @@ jobs:
       - name: Checkout core mp-neo CLI (for plugin pack & pubkey verification)
         uses: actions/checkout@v7
         with:
-          repository: ${{ inputs.core_repository || '4Nest/moviepilot-neo-go' }}
+          repository: ${{ inputs.core_repository || format('{0}/moviepilot-neo-go', github.repository_owner) }}
           ref: ${{ inputs.core_ref || 'main' }}
           path: _core
           fetch-depth: 1
@@ -64,15 +64,17 @@ jobs:
       - name: Install UI build tools
         run: npm ci
 
-      - name: Use checked-out public plugin SDK
-        run: go work edit -dropuse=../moviepilot-neo-go/pkg/pluginsdk -use=./_core/pkg/pluginsdk
+      - name: Prepare Go workspace with checked-out SDK
+        run: |
+          rm -f go.work
+          go work init . ./_core/pkg/pluginsdk
 
       - name: Build mp-neo CLI from core repo
         run: |
           mkdir -p _core/web/dist/assets
           [ -f _core/web/dist/index.html ] || printf '<!doctype html><title>mp-neo-ci</title><script type="module" src="/assets/ci-placeholder.js"></script>\n' > _core/web/dist/index.html
           [ -f _core/web/dist/assets/ci-placeholder.js ] || printf '// ci placeholder\n' > _core/web/dist/assets/ci-placeholder.js
-          (cd _core && CGO_ENABLED=0 go build -trimpath -o /tmp/mp-neo ./cmd/mp-neo)
+          (cd _core && GOWORK=off CGO_ENABLED=0 go build -trimpath -o /tmp/mp-neo ./cmd/mp-neo)
           chmod +x /tmp/mp-neo
 
       - name: Verify Go plugin tests before publishing
@@ -126,7 +128,16 @@ jobs:
           if [ -n "$INPUT_PLUGINS" ]; then
             IFS=',' read -ra TARGET_PLUGINS <<< "$INPUT_PLUGINS"
           else
-            TARGET_PLUGINS=(autosignin curetmdbanime doubanrankplus embyusermanager feishuwebhook ranksubscribe seedcleaner smartrename wechatforward)
+            TARGET_PLUGINS=()
+            for manifest in plugins/*/manifest.yaml; do
+              [ -f "$manifest" ] || continue
+              plugin="${manifest#plugins/}"
+              TARGET_PLUGINS+=("${plugin%/manifest.yaml}")
+            done
+          fi
+          if [ "${#TARGET_PLUGINS[@]}" -eq 0 ]; then
+            echo "未找到可发布的插件" >&2
+            exit 1
           fi
 
           for raw in "${TARGET_PLUGINS[@]}"; do

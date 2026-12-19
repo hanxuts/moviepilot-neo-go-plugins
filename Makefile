@@ -1,5 +1,5 @@
 SHELL := /bin/bash
-PLUGINS := autosignin curetmdbanime doubanrankplus embyusermanager feishuwebhook ranksubscribe seedcleaner smartrename wechatforward
+PLUGINS := $(patsubst plugins/%/manifest.yaml,%,$(wildcard plugins/*/manifest.yaml))
 UNRAID_HOST ?= unraid
 UNRAID_CONFIG_DIR ?= /mnt/user/appdata/moviepilot-neo/config
 MP_NEO_BIN ?= ../moviepilot-neo-go/bin/mp-neo

@@ -22,6 +22,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Checkout core plugin SDK
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ github.repository_owner }}/moviepilot-neo-go
+          ref: main
+          path: _core
+          sparse-checkout: pkg/pluginsdk
+          fetch-depth: 1
+
       - name: Set up Go
         uses: actions/setup-go@v7
         with:
@@ -34,12 +43,17 @@ jobs:
           node-version: '22'
           cache: 'npm'
 
+      - name: Prepare Go workspace with checked-out SDK
+        run: |
+          rm -f go.work
+          go work init . ./_core/pkg/pluginsdk
+
       - name: Go Vet & Race Tests
         run: |
           CGO_ENABLED=0 go vet ./...
           CGO_ENABLED=1 go test -race -count=1 ./...
 
-      - name: Build All Plugin ESM UIs & Verify UI Spec
+      - name: Build Plugin ESM UIs & Verify UI Spec
         run: |
           npm ci
           npm run build:ui
