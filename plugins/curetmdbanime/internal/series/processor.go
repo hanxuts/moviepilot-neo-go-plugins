@@ -23,9 +23,6 @@ func (s *Service) selectReference(ctx context.Context, id int, raw map[string]an
 	if sourceErr != nil {
 		failures = append(failures, sourceErr)
 	}
-	if !anime(raw) {
-		return nil, errors.Join(failures...)
-	}
 	count := len(validSeasons(raw))
 	if count <= 0 || count >= 3 {
 		return nil, errors.Join(failures...)
@@ -245,18 +242,29 @@ func (s *Service) fetchSources(ctx context.Context, keys []source) (map[source]m
 	return out, nil
 }
 func (s *Service) split(ctx context.Context, id int, r *result, ref *reference) error {
-	maxSeason := number(r.raw, "number_of_seasons")
-	if maxSeason < 0 {
-		maxSeason = 0
-		for _, season := range r.show.OriginalSeasons {
-			maxSeason = max(maxSeason, season.SeasonNumber)
+	seasonSet := make(map[int]bool, len(r.show.OriginalSeasons))
+	seasonNumbers := make([]int, 0, len(r.show.OriginalSeasons))
+	for _, season := range r.show.OriginalSeasons {
+		if season.SeasonNumber > 0 && !seasonSet[season.SeasonNumber] {
+			seasonSet[season.SeasonNumber] = true
+			seasonNumbers = append(seasonNumbers, season.SeasonNumber)
 		}
 	}
-	if maxSeason > maxSeasons {
+	if len(seasonNumbers) == 0 {
+		maxSeason := number(r.raw, "number_of_seasons")
+		if maxSeason > maxSeasons {
+			return errors.New("too many upstream seasons")
+		}
+		for n := 1; n <= maxSeason; n++ {
+			seasonNumbers = append(seasonNumbers, n)
+		}
+	}
+	sort.Ints(seasonNumbers)
+	if len(seasonNumbers) > maxSeasons {
 		return errors.New("too many upstream seasons")
 	}
-	keys := make([]source, 0, maxSeason+1)
-	for n := 1; n <= maxSeason; n++ {
+	keys := make([]source, 0, len(seasonNumbers)+1)
+	for _, n := range seasonNumbers {
 		keys = append(keys, source{id: id, season: n, kind: "tv"})
 	}
 	special := false
@@ -275,9 +283,8 @@ func (s *Service) split(ctx context.Context, id int, r *result, ref *reference) 
 		return e
 	}
 	r.sources = sources
-	rawSeasons := make([]map[string]any, 0, maxSeason)
-	lookup := make(map[correction.Point]map[string]any)
-	for n := 1; n <= maxSeason; n++ {
+	rawSeasons := make([]map[string]any, 0, len(seasonNumbers))
+	for _, n := range seasonNumbers {
 		season := sources[source{id: id, season: n, kind: "tv"}]
 		season["season_number"] = n
 		eps, _ := maps(season["episodes"])
@@ -290,7 +297,6 @@ func (s *Service) split(ctx context.Context, id int, r *result, ref *reference) 
 		eps, _ := maps(sources[source{id: id, season: 0, kind: "tv"}]["episodes"])
 		for _, ep := range eps {
 			ep["season_number"] = 0
-			lookup[point(ep)] = ep
 		}
 	}
 	for i, summary := range r.show.OriginalSeasons {
@@ -300,15 +306,12 @@ func (s *Service) split(ctx context.Context, id int, r *result, ref *reference) 
 			r.show.OriginalSeasons[i] = actual
 		}
 	}
-	if maxSeason > 1 {
+	if len(seasonNumbers) > 1 {
 		rawSeasons = removeDuplicates(rawSeasons)
 	}
 	episodes := flatten(rawSeasons)
 	if len(episodes) > maxEpisodes {
 		return errors.New("too many upstream episodes")
-	}
-	for _, ep := range episodes {
-		lookup[point(ep)] = ep
 	}
 	mappings := make(map[int]map[int]episodeMap)
 	missing := make(map[int][]int)
@@ -437,19 +440,17 @@ func (s *Service) split(ctx context.Context, id int, r *result, ref *reference) 
 		}
 		sort.Ints(orders)
 		first := mapping[orders[0]]
-		if orders[0] != -1 {
-			if first.kind == "movie" {
-				data := sources[source{id: first.id, season: -1, kind: "movie"}]
-				logic.date = text(data, "release_date")
-				if poster := text(data, "poster_path"); poster != "" {
-					logic.poster = poster
-				}
-			} else if first.id == id {
-				ep := lookup[correction.Point{Season: first.season, Episode: first.episode}]
-				logic.date = text(ep, "air_date")
-				if poster := text(ep, "still_path"); poster != "" {
-					logic.poster = poster
-				}
+		if first.kind == "movie" {
+			data := sources[source{id: first.id, season: -1, kind: "movie"}]
+			logic.date = text(data, "release_date")
+			if poster := text(data, "poster_path"); poster != "" {
+				logic.poster = poster
+			}
+		} else {
+			ep := sourceEpisodes[source{id: first.id, season: first.season, kind: "tv"}][first.episode]
+			logic.date = text(ep, "air_date")
+			if poster := text(ep, "still_path"); poster != "" {
+				logic.poster = poster
 			}
 		}
 		season := correction.Season{SeasonNumber: number, Name: logic.name, AirDate: logic.date, EpisodeCount: len(mapping)}
@@ -472,7 +473,7 @@ func (s *Service) split(ctx context.Context, id int, r *result, ref *reference) 
 		if number == 0 {
 			for i, existing := range r.show.Seasons {
 				if existing.SeasonNumber == 0 {
-					r.show.Seasons = r.show.Seasons[:i]
+					r.show.Seasons = append(r.show.Seasons[:i], r.show.Seasons[i+1:]...)
 					break
 				}
 			}

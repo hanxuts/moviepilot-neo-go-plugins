@@ -1,11 +1,13 @@
 package main
 
 import (
+	"bufio"
 	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -490,6 +492,17 @@ func redact(message string) string {
 	}
 	return message
 }
+func redactLine(line string) string {
+	suffix := ""
+	if strings.HasSuffix(line, "\r\n") {
+		line = strings.TrimSuffix(line, "\r\n")
+		suffix = "\r\n"
+	} else if strings.HasSuffix(line, "\n") {
+		line = strings.TrimSuffix(line, "\n")
+		suffix = "\n"
+	}
+	return redact(line) + suffix
+}
 func (p *CureTMDbAnimePlugin) log(level, message string) {
 	entry := LogEntry{Time: p.now().UTC().Format(time.RFC3339Nano), Level: level, Message: redact(message)}
 	p.mu.Lock()
@@ -549,10 +562,11 @@ func (p *CureTMDbAnimePlugin) HandleAction(ctx context.Context, req *pluginsdk.A
 		method = http.MethodGet
 	}
 	mutating := action == "save_config" || action == "reset_defaults" || action == "control" || action == "clear_history" || action == "probe" || action == "simulate"
+	adminOnly := mutating || action == "logs"
 	if mutating && method != http.MethodPost {
 		return pluginsdk.JSON(http.StatusMethodNotAllowed, pluginsdk.APIResponse{Message: "此操作需要 POST"})
 	}
-	if mutating && req.Role != "admin" && !req.IsSuperuser {
+	if adminOnly && req.Role != "admin" && !req.IsSuperuser {
 		return pluginsdk.JSON(http.StatusForbidden, pluginsdk.APIResponse{Message: "需要管理员权限"})
 	}
 	switch action {
@@ -612,12 +626,17 @@ func (p *CureTMDbAnimePlugin) HandleAction(ctx context.Context, req *pluginsdk.A
 		p.mu.Unlock()
 		p.markDirty()
 		return pluginsdk.OK(p.historyPage(nil))
-	case "probe", "upstreams":
+	case "probe":
 		items, err := p.probe(ctx)
 		if err != nil {
 			return pluginsdk.Fail(redact(err.Error()))
 		}
 		return pluginsdk.OK(map[string]any{"state": "completed", "upstreams": items, "items": items})
+	case "upstreams":
+		p.mu.RLock()
+		items := append([]ProbeItem{}, p.upstreams...)
+		p.mu.RUnlock()
+		return pluginsdk.OK(map[string]any{"upstreams": items, "items": items})
 	case "upstreams/history":
 		p.mu.RLock()
 		items := append([]ProbeRecord{}, p.upstreamHistory...)
@@ -891,14 +910,16 @@ func (p *CureTMDbAnimePlugin) probe(ctx context.Context) ([]ProbeItem, error) {
 	}
 	var items []ProbeItem
 	if external, ok := backend.(*externalService); ok {
-		health, err := external.request(ctx, "/management/health", nil)
+		probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		health, err := external.request(probeCtx, "/management/health", nil)
 		if err != nil {
 			return nil, err
 		}
 		if text(health["service"]) != "curetmdbanime" || integer(health["api_version"]) != 1 {
 			return nil, fmt.Errorf("外部服务不是兼容的 CureTMDbAnime API v1")
 		}
-		result, err := external.request(ctx, "/management/upstreams", nil)
+		result, err := external.request(probeCtx, "/management/upstreams", nil)
 		if err != nil {
 			return nil, err
 		}
@@ -909,16 +930,24 @@ func (p *CureTMDbAnimePlugin) probe(ctx context.Context) ([]ProbeItem, error) {
 		checkedAt := text(result["checked_at"])
 		for i := range items {
 			items[i].Message = redact(items[i].Message)
+			state := strings.ToLower(strings.TrimSpace(items[i].State))
+			switch state {
+			case "available", "unavailable", "degraded", "failed", "unknown":
+				items[i].State = state
+			default:
+				if items[i].Available {
+					items[i].State = "available"
+				} else if items[i].Reachable {
+					items[i].State = "degraded"
+				} else {
+					items[i].State = "unavailable"
+				}
+			}
 			if items[i].CheckedAt == "" {
 				items[i].CheckedAt = checkedAt
 			}
-			if items[i].CheckedAt == "" {
+			if items[i].CheckedAt == "" && items[i].State != "unknown" {
 				items[i].CheckedAt = p.now().UTC().Format(time.RFC3339Nano)
-			}
-			if items[i].Available {
-				items[i].State = "available"
-			} else {
-				items[i].State = "unavailable"
 			}
 		}
 	} else {
@@ -970,7 +999,7 @@ func (p *CureTMDbAnimePlugin) probe(ctx context.Context) ([]ProbeItem, error) {
 	if p.compatible {
 		p.error = ""
 		for _, item := range items {
-			if !item.Available {
+			if item.State != "unknown" && !item.Available {
 				p.error = "部分上游不可用；查看上游监测详情"
 				break
 			}
@@ -1059,18 +1088,24 @@ func (p *CureTMDbAnimePlugin) ServeProxyHTTP(w http.ResponseWriter, r *http.Requ
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		w.Header().Set("Cache-Control", "no-cache")
-		buffer := make([]byte, 4096)
+		reader := bufio.NewReaderSize(resp.Body, 16384)
 		for {
-			n, e := resp.Body.Read(buffer)
-			if n > 0 {
-				if _, err = w.Write(buffer[:n]); err != nil {
+			chunk, e := reader.ReadSlice('\n')
+			if len(chunk) > 0 {
+				var sanitized string
+				if errors.Is(e, bufio.ErrBufferFull) {
+					sanitized = redact(string(chunk))
+				} else {
+					sanitized = redactLine(string(chunk))
+				}
+				if _, err = io.WriteString(w, sanitized); err != nil {
 					return
 				}
 				if f, ok := w.(http.Flusher); ok {
 					f.Flush()
 				}
 			}
-			if e != nil {
+			if e != nil && !errors.Is(e, bufio.ErrBufferFull) {
 				return
 			}
 		}

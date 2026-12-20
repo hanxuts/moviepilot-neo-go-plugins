@@ -74,8 +74,20 @@ func Correct(show *Show, input Input, opts Options) Decision {
 		d.Reason = "非动画媒体，跳过季集修正"
 		return d
 	}
+	if opts.GraceEpisodes < 0 {
+		opts.GraceEpisodes = 0
+	}
+	if opts.ProductionCycleGapDays <= 0 {
+		opts.ProductionCycleGapDays = 90
+	}
+	var ctx *showContext
 	if history := input.DownloadHistory; history != nil {
-		if target, reason, ok := historyTarget(input.Range, input.ExplicitSeason, *history); ok {
+		target, reason, ok := historyTarget(nil, input.Range, input.ExplicitSeason, *history)
+		if !ok && !history.TargetTorrentRange.sameSeason() {
+			ctx = buildShowContext(show, opts.ProductionCycleGapDays, input.Range.Begin.Season)
+			target, reason, ok = historyTarget(ctx, input.Range, input.ExplicitSeason, *history)
+		}
+		if ok {
 			d.After, d.Updated, d.Strategy, d.Reason = target, target != input.Range, "download_history_mapping", reason
 			d.Status = "unchanged"
 			if d.Updated {
@@ -97,17 +109,14 @@ func Correct(show *Show, input Input, opts Options) Decision {
 		d.Reason = "原始范围过大，无法可靠展开季集映射"
 		return d
 	}
-	if opts.GraceEpisodes < 0 {
-		opts.GraceEpisodes = 0
-	}
-	if opts.ProductionCycleGapDays <= 0 {
-		opts.ProductionCycleGapDays = 90
-	}
 	r := releaseInfo{title: input.Title, parsedRange: original, publishDate: parseDate(input.PublishDate), explicitSeason: input.ExplicitSeason}
 	if match := titleYearPattern.FindStringSubmatch(input.Title); len(match) > 1 {
 		r.year, _ = strconv.Atoi(match[1])
 	}
-	e := engine{opts: opts, context: buildShowContext(show, opts.ProductionCycleGapDays, original.Begin.Season), release: r}
+	if ctx == nil || original.Begin.Season != input.Range.Begin.Season {
+		ctx = buildShowContext(show, opts.ProductionCycleGapDays, original.Begin.Season)
+	}
+	e := engine{opts: opts, context: ctx, release: r}
 	after, reason, strategy, evidence, eligible := e.decide()
 	d.Reason, d.Strategy, d.Evidence = reason, strategy, evidence
 	if eligible {
@@ -122,22 +131,42 @@ func Correct(show *Show, input Input, opts Options) Decision {
 // Download-time targets are trusted snapshots, not candidates to revalidate
 // against a newer show. The untouched file range establishes a unique offset;
 // current metadata must still match either that original or the already-applied target.
-func historyTarget(current Range, explicitSeason bool, history DownloadHistory) (Range, string, bool) {
+func historyTarget(ctx *showContext, current Range, explicitSeason bool, history DownloadHistory) (Range, string, bool) {
 	resource, target, file := history.OriginalTorrentRange, history.TargetTorrentRange, history.OriginalFileRange
 	for _, r := range []Range{resource, target, file, current} {
-		if !r.Valid() || !r.sameSeason() || !r.Begin.regular() || !r.End.regular() {
+		if !r.Valid() || !r.Begin.regular() || !r.End.regular() {
 			return Range{}, "", false
 		}
 	}
-	resourceLength, _ := resource.plainLength()
-	targetLength, _ := target.plainLength()
-	if resourceLength != targetLength || file.Begin.Season != resource.Begin.Season || file.Begin.Episode < resource.Begin.Episode || file.End.Episode > resource.End.Episode {
+	if !resource.sameSeason() || !file.sameSeason() {
 		return Range{}, "", false
 	}
-	offset := target.Begin.Episode - resource.Begin.Episode
-	mapped := Range{Point{target.Begin.Season, file.Begin.Episode + offset}, Point{target.Begin.Season, file.End.Episode + offset}}
+	if file.Begin.Season != resource.Begin.Season || file.Begin.Episode < resource.Begin.Episode || file.End.Episode > resource.End.Episode {
+		return Range{}, "", false
+	}
+	resourceLength, _ := resource.plainLength()
+	var mapped Range
+	if target.sameSeason() {
+		targetLength, _ := target.plainLength()
+		if resourceLength != targetLength {
+			return Range{}, "", false
+		}
+		offset := target.Begin.Episode - resource.Begin.Episode
+		mapped = Range{Point{target.Begin.Season, file.Begin.Episode + offset}, Point{target.Begin.Season, file.End.Episode + offset}}
+	} else {
+		if ctx == nil || !ctx.contiguous(target) {
+			return Range{}, "", false
+		}
+		points := ctx.expand(target)
+		if len(points) != resourceLength {
+			return Range{}, "", false
+		}
+		startIdx := file.Begin.Episode - resource.Begin.Episode
+		endIdx := file.End.Episode - resource.Begin.Episode
+		mapped = Range{points[startIdx], points[endIdx]}
+	}
 	source := current
-	if !explicitSeason && current.Begin.Season == 1 {
+	if !explicitSeason && current.sameSeason() && current.Begin.Season == 1 {
 		source.Begin.Season, source.End.Season = resource.Begin.Season, resource.Begin.Season
 	}
 	if source != file && current != mapped {
@@ -283,7 +312,7 @@ func (e *engine) generate(strategy string) []candidate {
 				return nil
 			}
 		}
-		s := ctx.seasons[cycle.id]
+		s := ctx.seasons[cycle.season]
 		if s == nil || len(s.Episodes) == 0 {
 			return nil
 		}
@@ -294,7 +323,7 @@ func (e *engine) generate(strategy string) []candidate {
 		c := newCandidate(original, target, strategy, "按播出窗口推断季号", summary, fmt.Sprintf("周期=%d, 窗口=%s~%s", cycle.id, dateString(cycle.startDate), dateString(cycle.endDate)))
 		c.requiresCycle = true
 		for _, point := range ctx.expand(target) {
-			if point.Season != cycle.id {
+			if point.Season != cycle.season {
 				continue
 			}
 			for _, episode := range s.Episodes {
@@ -498,36 +527,7 @@ func (e *engine) cascadeConflict(c candidate) string {
 	if (c.strategy == absoluteEpisode || c.strategy == productionCycleStrategy) && !e.context.contains(c.original.Begin) && c.original.Begin.Episode <= 3 {
 		return "缺失季低位集号在无显式映射时不允许强行重映射"
 	}
-	return e.exceedConflict(c)
-}
-func (e *engine) exceedConflict(c candidate) string {
-	if !c.target.sameSeason() {
-		return ""
-	}
-	max, ok := e.context.maxEpisode(c.target.Begin.Season)
-	if !ok {
-		return ""
-	}
-	exceed := c.target.End.Episode - max
-	if exceed <= 0 || e.context.gracePoint(c.target.End, e.opts.GraceEpisodes) {
-		return ""
-	}
-	if e.context.countFinalized {
-		return fmt.Sprintf("作品已完结，但候选结束集号E%d超出已知最大集号E%d，超出%d集", c.target.End.Episode, max, exceed)
-	}
-	if exceed <= e.opts.GraceEpisodes*2 {
-		return ""
-	}
-	reason := fmt.Sprintf("候选结束集号E%d大幅超出已知最大集号E%d，超出%d集远超宽限范围(grace=%d)", c.target.End.Episode, max, exceed, e.opts.GraceEpisodes)
-	if e.release.publishDate != nil && e.context.lastAirDate != nil {
-		days := int(e.release.publishDate.Sub(*e.context.lastAirDate) / (24 * time.Hour))
-		if days < 0 {
-			reason += fmt.Sprintf("；资源发布日期(%s)早于最后播出日期(%s)，但集号却更高，存在时间矛盾", dateString(e.release.publishDate), dateString(e.context.lastAirDate))
-		} else if days < 7 && exceed > 1 {
-			reason += fmt.Sprintf("；距离最后播出仅%d天，但候选超出%d集，时间上不合理", days, exceed)
-		}
-	}
-	return reason
+	return ""
 }
 
 func (e *engine) acceptReason(c candidate) string {

@@ -9,10 +9,10 @@ import (
 )
 
 type productionCycle struct {
-	id, startAbsolute, endAbsolute int
-	points                         []Point
-	reason                         string
-	startDate, endDate             *time.Time
+	id, season, startAbsolute, endAbsolute int
+	points                                 []Point
+	reason                                 string
+	startDate, endDate                     *time.Time
 }
 
 func (c *productionCycle) containsDate(d *time.Time) bool {
@@ -170,6 +170,9 @@ func buildShowContext(show *Show, gapDays, originalSeason int) *showContext {
 		}
 		ctx.cycles = append(ctx.cycles, buildSeasonCycles(n, points, ctx.pointToAbsolute, cycleEpisodes, gapDays, start, end)...)
 	}
+	for i := range ctx.cycles {
+		ctx.cycles[i].id = i + 1
+	}
 	return ctx
 }
 
@@ -223,7 +226,7 @@ func buildSeasonCycles(season int, points []Point, absolute map[Point]int, episo
 				last = d
 			}
 		}
-		cycles = append(cycles, productionCycle{id: season, startAbsolute: absolute[group[0]], endAbsolute: absolute[group[len(group)-1]], points: group, reason: reason, startDate: first, endDate: last})
+		cycles = append(cycles, productionCycle{season: season, startAbsolute: absolute[group[0]], endAbsolute: absolute[group[len(group)-1]], points: group, reason: reason, startDate: first, endDate: last})
 	}
 	return cycles
 }
@@ -282,10 +285,8 @@ func (c *showContext) latestCycle(d *time.Time) *productionCycle {
 		if cycle.startDate == nil {
 			continue
 		}
-		if !cycle.startDate.After(*d) {
+		if !cycle.startDate.After(*d) && (latest == nil || !cycle.startDate.Before(*latest.startDate)) {
 			latest = cycle
-		} else {
-			break
 		}
 	}
 	return latest

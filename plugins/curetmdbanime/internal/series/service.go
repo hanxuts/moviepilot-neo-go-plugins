@@ -139,27 +139,6 @@ func validateURL(value string) error {
 	}
 	return nil
 }
-func cloneShow(show *correction.Show) *correction.Show {
-	if show == nil {
-		return nil
-	}
-	out := *show
-	out.Seasons = cloneSeasons(show.Seasons)
-	out.OriginalSeasons = cloneSeasons(show.OriginalSeasons)
-	out.Mapping = make(map[correction.Point]correction.Point, len(show.Mapping))
-	for k, v := range show.Mapping {
-		out.Mapping[k] = v
-	}
-	if show.LastEpisodeToAir != nil {
-		ep := *show.LastEpisodeToAir
-		out.LastEpisodeToAir = &ep
-	}
-	if show.NextEpisodeToAir != nil {
-		ep := *show.NextEpisodeToAir
-		out.NextEpisodeToAir = &ep
-	}
-	return &out
-}
 func cloneSeasons(in []correction.Season) []correction.Season {
 	out := append([]correction.Season(nil), in...)
 	for i := range out {
@@ -173,7 +152,7 @@ func (s *Service) Show(ctx context.Context, id int) (*correction.Show, error) {
 	if r == nil {
 		return nil, e
 	}
-	return cloneShow(r.show), e
+	return r.show.Clone(), e
 }
 func (s *Service) get(ctx context.Context, id int) (*result, error) {
 	if e := ctx.Err(); e != nil {

@@ -288,7 +288,7 @@ func parseReference(raw map[string]any, kind string) (*reference, error) {
 			}
 			for _, m := range includes {
 				order, ok := integer(m["order"])
-				if !ok || order < -1 || order > maxEpisodes {
+				if !ok || order < 1 || order > maxEpisodes {
 					return nil, fmt.Errorf("invalid include order")
 				}
 				count := 1

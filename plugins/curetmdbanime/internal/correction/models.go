@@ -70,6 +70,44 @@ type Show struct {
 	NextEpisodeToAir *Episode        `json:"next_episode_to_air,omitempty"`
 }
 
+func (s *Show) Clone() *Show {
+	if s == nil {
+		return nil
+	}
+	out := *s
+	if s.Seasons != nil {
+		out.Seasons = append([]Season(nil), s.Seasons...)
+		for i := range out.Seasons {
+			if out.Seasons[i].Episodes != nil {
+				out.Seasons[i].Episodes = append([]Episode(nil), out.Seasons[i].Episodes...)
+			}
+		}
+	}
+	if s.OriginalSeasons != nil {
+		out.OriginalSeasons = append([]Season(nil), s.OriginalSeasons...)
+		for i := range out.OriginalSeasons {
+			if out.OriginalSeasons[i].Episodes != nil {
+				out.OriginalSeasons[i].Episodes = append([]Episode(nil), out.OriginalSeasons[i].Episodes...)
+			}
+		}
+	}
+	if s.Mapping != nil {
+		out.Mapping = make(map[Point]Point, len(s.Mapping))
+		for k, v := range s.Mapping {
+			out.Mapping[k] = v
+		}
+	}
+	if s.LastEpisodeToAir != nil {
+		ep := *s.LastEpisodeToAir
+		out.LastEpisodeToAir = &ep
+	}
+	if s.NextEpisodeToAir != nil {
+		ep := *s.NextEpisodeToAir
+		out.NextEpisodeToAir = &ep
+	}
+	return &out
+}
+
 type Options struct {
 	GraceEpisodes          int
 	AssumeSeasonByWindow   bool

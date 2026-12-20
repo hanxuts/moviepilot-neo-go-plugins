@@ -348,9 +348,6 @@ func (s *Service) bangumiSeasonInfo(ctx context.Context, item map[string]any) (*
 		if e != nil {
 			return e
 		}
-		if m, ok := raw.(map[string]any); ok {
-			raw = m[""]
-		}
 		related, e := maps(raw)
 		if e != nil {
 			return e

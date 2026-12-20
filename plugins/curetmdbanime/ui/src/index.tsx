@@ -50,13 +50,13 @@ interface ConfigDraft {
 interface Point { season: number; episode: number }
 interface EpisodeRange { begin: Point; end: Point }
 interface Decision {
-  before: EpisodeRange; after: EpisodeRange; updated: boolean
+  before: EpisodeRange; after: EpisodeRange; updated: boolean; status?: string
   reason: string; strategy: string; evidence?: string[]
 }
 interface HistoryRecord {
   id: string; time: string; tmdb_id?: number; title: string; resource_title?: string
   before: string | EpisodeRange; after: string | EpisodeRange; updated: boolean
-  reason?: string; strategy?: string; stage?: string; count: number
+  reason?: string; strategy?: string; stage?: string; count: number; counts?: Record<string, number>
   status?: string; result?: string
 }
 interface HistoryPage { items: HistoryRecord[]; total: number; page: number; page_size: number }
@@ -163,15 +163,35 @@ function configPayload(draft: ConfigDraft): JsonRecord {
   result.reference_priority = draft.reference_priority.trim().toLowerCase()
   return result
 }
+function isValidHttpURL(raw: string): boolean {
+  try {
+    const url = new URL(raw)
+    return ['http:', 'https:'].includes(url.protocol) && Boolean(url.hostname) && !url.username && !url.password && !url.search && !url.hash
+  } catch { return false }
+}
 function validateConfig(draft: ConfigDraft): string[] {
   const errors: string[] = []
+  const externalURL = draft.external_url.trim()
   if (draft.service_mode === 'external') {
-    try {
-      const url = new URL(draft.external_url.trim())
-      if (!['http:', 'https:'].includes(url.protocol) || !url.hostname || url.username || url.password || url.search || url.hash) {
-        errors.push('外部服务地址必须为不含账号、查询参数或片段的 HTTP(S) 基础地址。')
-      }
-    } catch { errors.push('外部模式必须配置有效的 HTTP(S) 服务基础地址。') }
+    if (!externalURL || !isValidHttpURL(externalURL)) {
+      errors.push('外部服务地址必须为不含账号、查询参数或片段的 HTTP(S) 基础地址。')
+    }
+  } else if (externalURL && !isValidHttpURL(externalURL)) {
+    errors.push('外部服务地址格式无效，请切换到「外部服务」模式修正或清空。')
+  }
+  const tvdbURL = draft.tvdb_api_url.trim()
+  if (!tvdbURL || !isValidHttpURL(tvdbURL)) {
+    errors.push('TVDB API 地址必须为不含账号、查询参数或片段的 HTTP(S) 地址。')
+  }
+  const bangumiURL = draft.bangumi_api_url.trim().replace(/\/+$/, '')
+  if (!bangumiURL || !isValidHttpURL(bangumiURL)) {
+    errors.push('Bangumi API 地址必须为不含账号、查询参数或片段的 HTTP(S) 地址。')
+  } else if (draft.bangumi_use_proxy && bangumiURL !== DEFAULT_CONFIG.bangumi_api_url) {
+    errors.push('启用 Bangumi 代理时必须使用默认地址 https://api.bgm.tv；自定义地址请先关闭代理。')
+  }
+  const sourceURL = draft.source.trim()
+  if (sourceURL && !isValidHttpURL(sourceURL)) {
+    errors.push('自定义分季 JSON 数据源必须为不含账号、查询参数或片段的 HTTP(S) 地址。')
   }
   const references = draft.reference_priority.split(',').map(v => v.trim().toLowerCase())
   if (references.some(v => !['tvdb', 'bangumi'].includes(v)) || new Set(references).size !== references.length) {
@@ -222,7 +242,7 @@ function statusInfo(status: unknown): { label: string; tone: string } {
     default: return { label: status ? String(status) : '—', tone: 'neutral' }
   }
 }
-function resultInfo(record: HistoryRecord): { label: string; tone: string } {
+function resultInfo(record: Pick<HistoryRecord, 'status' | 'result' | 'updated'>): { label: string; tone: string } {
   const status = record.status || record.result || (record.updated === true ? 'changed' : record.updated === false ? 'unchanged' : '')
   switch (status) {
     case 'changed': return { label: '已修正', tone: 'ok' }
@@ -236,12 +256,19 @@ function parseHistoryRecord(value: unknown): HistoryRecord {
   if (!isRecord(value) || typeof value.id !== 'string' || typeof value.updated !== 'boolean' || typeof value.count !== 'number') {
     throw new Error('修正历史包含无效的记录。')
   }
+  let counts: Record<string, number> | undefined
+  if (isRecord(value.counts)) {
+    counts = {}
+    for (const [k, v] of Object.entries(value.counts)) {
+      if (typeof v === 'number' && Number.isFinite(v)) counts[k] = v
+    }
+  }
   return {
     id: value.id, time: stringValue(value.time), title: stringValue(value.title), resource_title: stringValue(value.resource_title),
     tmdb_id: typeof value.tmdb_id === 'number' ? value.tmdb_id : undefined,
     before: typeof value.before === 'string' ? value.before : parseRange(value.before),
     after: typeof value.after === 'string' ? value.after : parseRange(value.after),
-    updated: value.updated, count: value.count, reason: stringValue(value.reason), strategy: stringValue(value.strategy),
+    updated: value.updated, count: value.count, counts, reason: stringValue(value.reason), strategy: stringValue(value.strategy),
     stage: stringValue(value.stage), status: stringValue(value.status), result: stringValue(value.result),
   }
 }
@@ -365,8 +392,15 @@ export default function CureTMDbAnimePanel({ pluginId = 'CureTMDbAnime', sdk }: 
     DialogDescription, DialogBody, DialogFooter, MetricTile: HostMetricTile,
   } = ui
   const { Activity, Play, Pause, RefreshCw, RotateCcw, ScrollText, Trash2, FlaskConical, Search } = lucide
-  const MetricTile = HostMetricTile || (({ label, value, hint }: { label: ReactNode; value: ReactNode; hint?: ReactNode }) => (
-    <Surface padding="sm"><p className="text-xs text-[var(--fg-muted)]">{label}</p><p className="text-2xl tabular-nums">{value}</p>{hint && <p className="text-xs text-[var(--fg-muted)]">{hint}</p>}</Surface>
+  const MetricTile = HostMetricTile || (({ label, value, hint, tone }: { label: ReactNode; value: ReactNode; hint?: ReactNode; tone?: string }) => (
+    <Surface padding="sm">
+      <div className="flex items-center justify-between gap-2">
+        <p className="text-xs text-[var(--fg-muted)]">{label}</p>
+        {tone && tone !== 'neutral' && <Badge tone={tone}>{tone === 'ok' ? '正常' : tone === 'err' ? '异常' : '注意'}</Badge>}
+      </div>
+      <p className="text-2xl tabular-nums">{value}</p>
+      {hint && <p className="text-xs text-[var(--fg-muted)]">{hint}</p>}
+    </Surface>
   ))
   const base = `plugin/${encodeURIComponent(pluginId)}/action`
   const mounted = useRef(true)
@@ -548,7 +582,7 @@ export default function CureTMDbAnimePanel({ pluginId = 'CureTMDbAnime', sdk }: 
       if (!mounted.current || seq !== simSeq.current) return
       if (!isRecord(data) || typeof data.updated !== 'boolean') throw new Error('推演响应缺少有效的修正决策。')
       const decision: Decision = { before: parseRange(data.before), after: parseRange(data.after), updated: data.updated,
-        reason: stringValue(data.reason), strategy: stringValue(data.strategy),
+        status: stringValue(data.status), reason: stringValue(data.reason), strategy: stringValue(data.strategy),
         evidence: Array.isArray(data.evidence) ? data.evidence.map(value => {
           if (typeof value !== 'string') throw new Error('推演响应包含无效的决策依据。')
           return value
@@ -781,7 +815,7 @@ export default function CureTMDbAnimePanel({ pluginId = 'CureTMDbAnime', sdk }: 
           <div className="flex items-center gap-2"><Button size="sm" variant="primary" loading={simLoading} onClick={() => void simulate()}><FlaskConical className="h-3.5 w-3.5" />执行推演</Button><Button size="sm" variant="ghost" onClick={() => updateSim({ ...EMPTY_SIM })}>清空表单</Button></div>
         </Well>
         {simResult && <Well padding="md" className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-medium">推演结果</span><Badge tone={simResult.updated ? 'ok' : 'neutral'}>{simResult.updated ? '已修正' : '未改动'}</Badge></div>
+          <div className="flex flex-wrap items-center justify-between gap-2"><span className="text-xs font-medium">推演结果</span><Badge tone={resultInfo({ status: simResult.status, updated: simResult.updated }).tone}>{resultInfo({ status: simResult.status, updated: simResult.updated }).label}</Badge></div>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3"><div><Label>修正前（季 / 集）</Label><p className="text-sm font-mono">{rangeText(simResult.before)}</p></div><div><Label>修正后（季 / 集）</Label><p className="text-sm font-mono">{rangeText(simResult.after)}</p></div></div>
           <p className="text-xs break-words">原因：{simResult.reason || '—'}</p><p className="text-xs text-[var(--fg-muted)]">策略：{simResult.strategy || '—'}</p>
           {simResult.evidence?.length ? <div className="space-y-2"><Label>决策依据</Label>{simResult.evidence.map((evidence, index) => <p className="text-xs break-words" key={index}>{evidence}</p>)}</div> : null}
@@ -809,7 +843,8 @@ export default function CureTMDbAnimePanel({ pluginId = 'CureTMDbAnime', sdk }: 
       </div>
       {history && !historyLoading && (history.items.length ? <div className="overflow-x-auto"><table className="w-full min-w-[540px] text-left border-collapse text-xs"><thead><tr className="bg-[var(--surface-recessed)] border-b border-[var(--border-subtle)] text-[var(--fg-muted)]"><th className="px-4 py-2"><Checkbox checked={pageIDs.length > 0 && pageIDs.every(id => selected.includes(id))} onCheckedChange={(checked: boolean | 'indeterminate') => setSelected(checked === true ? pageIDs : [])} aria-label="选择当前页全部记录" /></th><th className="px-4 py-2 font-medium">时间 / 媒体资源</th><th className="px-4 py-2 font-medium">修正前 → 后</th><th className="px-4 py-2 font-medium">结果 / 次数</th><th className="px-4 py-2 font-medium">原因 / 策略</th></tr></thead><tbody>{history.items.map(record => {
         const info = resultInfo(record), id = String(record.id)
-        return <tr className="border-b border-[var(--border-subtle)]" key={id}><td className="px-4 py-3 align-top"><Checkbox checked={selected.includes(id)} onCheckedChange={(checked: boolean | 'indeterminate') => setSelected(ids => checked === true ? [...ids.filter(value => value !== id), id] : ids.filter(value => value !== id))} aria-label={`选择 ${record.title || record.resource_title || id}`} /></td><td className="px-4 py-3 align-top"><div className="space-y-2"><p className="font-medium break-words">{record.title || '无媒体标题'}</p>{record.resource_title && <p className="text-[var(--fg-secondary)] break-words">{record.resource_title}</p>}<p className="text-[var(--fg-muted)]">{timeText(record.time)}{record.tmdb_id ? ` · TMDB ${record.tmdb_id}` : ''}</p>{record.stage && <Badge tone="neutral">{record.stage}</Badge>}</div></td><td className="px-4 py-3 align-top font-mono"><div className="space-y-2"><p>{rangeText(record.before)}</p><p>→ {rangeText(record.after)}</p></div></td><td className="px-4 py-3 align-top"><div className="space-y-2"><Badge tone={info.tone}>{info.label}</Badge><p className="tabular-nums">{record.count} 次</p></div></td><td className="px-4 py-3 align-top"><div className="space-y-2"><p className="break-words">{record.reason || '—'}</p>{record.strategy && <p className="text-[var(--fg-muted)] break-words">{record.strategy}</p>}</div></td></tr>
+        const filteredCount = historyStatus && typeof record.counts?.[historyStatus] === 'number' ? record.counts[historyStatus] : null
+        return <tr className="border-b border-[var(--border-subtle)]" key={id}><td className="px-4 py-3 align-top"><Checkbox checked={selected.includes(id)} onCheckedChange={(checked: boolean | 'indeterminate') => setSelected(ids => checked === true ? [...ids.filter(value => value !== id), id] : ids.filter(value => value !== id))} aria-label={`选择 ${record.title || record.resource_title || id}`} /></td><td className="px-4 py-3 align-top"><div className="space-y-2"><p className="font-medium break-words">{record.title || '无媒体标题'}</p>{record.resource_title && <p className="text-[var(--fg-secondary)] break-words">{record.resource_title}</p>}<p className="text-[var(--fg-muted)]">{timeText(record.time)}{record.tmdb_id ? ` · TMDB ${record.tmdb_id}` : ''}</p>{record.stage && <Badge tone="neutral">{record.stage}</Badge>}</div></td><td className="px-4 py-3 align-top font-mono"><div className="space-y-2"><p>{rangeText(record.before)}</p><p>→ {rangeText(record.after)}</p></div></td><td className="px-4 py-3 align-top"><div className="space-y-2"><Badge tone={info.tone}>{info.label}</Badge><p className="tabular-nums">{filteredCount !== null ? `${filteredCount} 次（共 ${record.count} 次）` : `${record.count} 次`}</p></div></td><td className="px-4 py-3 align-top"><div className="space-y-2"><p className="break-words">{record.reason || '—'}</p>{record.strategy && <p className="text-[var(--fg-muted)] break-words">{record.strategy}</p>}</div></td></tr>
       })}</tbody></table></div> : <EmptyState title="暂无符合条件的修正历史" description="真实处理记录会在挂钩生效后产生，推演不会计入。" />)}
       {history && <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-[var(--fg-muted)]">第 {history.page} / {totalPages} 页 · 共 {history.total} 条资源</span><div className="flex items-center gap-2"><Button size="sm" variant="ghost" disabled={historyPage <= 1 || historyLoading} onClick={() => setHistoryPage(page => page - 1)}>上一页</Button><Button size="sm" variant="ghost" disabled={historyPage >= totalPages || historyLoading} onClick={() => setHistoryPage(page => page + 1)}>下一页</Button></div></div>}
     </Surface>}

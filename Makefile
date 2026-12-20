@@ -3,6 +3,7 @@ PLUGINS := $(patsubst plugins/%/manifest.yaml,%,$(wildcard plugins/*/manifest.ya
 UNRAID_HOST ?= unraid
 UNRAID_CONFIG_DIR ?= /mnt/user/appdata/moviepilot-neo/config
 MP_NEO_BIN ?= ../moviepilot-neo-go/bin/mp-neo
+REGISTRY_BASE_URL ?= https://github.com/hanxuts/moviepilot-neo-go-plugins/releases/download/plugins-dist
 
 .PHONY: help test test-race vet build-ui build-linux unraid-hot-plugins pack
 
@@ -32,38 +33,25 @@ build-ui:
 	done
 
 build-linux: build-ui
-	@mkdir -p bin/plugins-linux-amd64/AutoSignIn bin/plugins-linux-amd64/CureTMDbAnime bin/plugins-linux-amd64/DoubanRankPlus bin/plugins-linux-amd64/EmbyUserManager bin/plugins-linux-amd64/FeishuWebhook bin/plugins-linux-amd64/RankSubscribe bin/plugins-linux-amd64/SeedCleaner bin/plugins-linux-amd64/SmartRename bin/plugins-linux-amd64/WeChatForward
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/plugins-linux-amd64/CureTMDbAnime/curetmdbanime ./plugins/curetmdbanime
-	cp plugins/curetmdbanime/manifest.yaml plugins/curetmdbanime/icon.png plugins/curetmdbanime/LICENSE plugins/curetmdbanime/COPYING.GPLv3 plugins/curetmdbanime/NOTICE bin/plugins-linux-amd64/CureTMDbAnime/
-	rm -rf bin/plugins-linux-amd64/CureTMDbAnime/ui/dist && mkdir -p bin/plugins-linux-amd64/CureTMDbAnime/ui && cp -R plugins/curetmdbanime/ui/dist bin/plugins-linux-amd64/CureTMDbAnime/ui/
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/plugins-linux-amd64/AutoSignIn/autosignin ./plugins/autosignin
-	cp plugins/autosignin/manifest.yaml plugins/autosignin/icon.png bin/plugins-linux-amd64/AutoSignIn/
-	rm -rf bin/plugins-linux-amd64/AutoSignIn/ui/dist && mkdir -p bin/plugins-linux-amd64/AutoSignIn/ui && cp -R plugins/autosignin/ui/dist bin/plugins-linux-amd64/AutoSignIn/ui/
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/plugins-linux-amd64/DoubanRankPlus/doubanrankplus ./plugins/doubanrankplus
-	cp plugins/doubanrankplus/manifest.yaml plugins/doubanrankplus/icon.png bin/plugins-linux-amd64/DoubanRankPlus/
-	rm -rf bin/plugins-linux-amd64/DoubanRankPlus/ui/dist && mkdir -p bin/plugins-linux-amd64/DoubanRankPlus/ui && cp -R plugins/doubanrankplus/ui/dist bin/plugins-linux-amd64/DoubanRankPlus/ui/
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/plugins-linux-amd64/EmbyUserManager/embyusermanager ./plugins/embyusermanager
-	cp plugins/embyusermanager/manifest.yaml bin/plugins-linux-amd64/EmbyUserManager/
-	rm -rf bin/plugins-linux-amd64/EmbyUserManager/ui/dist && mkdir -p bin/plugins-linux-amd64/EmbyUserManager/ui && cp -R plugins/embyusermanager/ui/dist bin/plugins-linux-amd64/EmbyUserManager/ui/
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/plugins-linux-amd64/FeishuWebhook/feishuwebhook ./plugins/feishuwebhook
-	cp plugins/feishuwebhook/manifest.yaml plugins/feishuwebhook/icon.png bin/plugins-linux-amd64/FeishuWebhook/
-	rm -rf bin/plugins-linux-amd64/FeishuWebhook/ui/dist && mkdir -p bin/plugins-linux-amd64/FeishuWebhook/ui && cp -R plugins/feishuwebhook/ui/dist bin/plugins-linux-amd64/FeishuWebhook/ui/
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/plugins-linux-amd64/RankSubscribe/ranksubscribe ./plugins/ranksubscribe
-	cp plugins/ranksubscribe/manifest.yaml bin/plugins-linux-amd64/RankSubscribe/
-	rm -rf bin/plugins-linux-amd64/RankSubscribe/ui/dist && mkdir -p bin/plugins-linux-amd64/RankSubscribe/ui && cp -R plugins/ranksubscribe/ui/dist bin/plugins-linux-amd64/RankSubscribe/ui/
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/plugins-linux-amd64/SeedCleaner/seedcleaner ./plugins/seedcleaner
-	cp plugins/seedcleaner/manifest.yaml bin/plugins-linux-amd64/SeedCleaner/
-	rm -rf bin/plugins-linux-amd64/SeedCleaner/ui/dist && mkdir -p bin/plugins-linux-amd64/SeedCleaner/ui && cp -R plugins/seedcleaner/ui/dist bin/plugins-linux-amd64/SeedCleaner/ui/
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/plugins-linux-amd64/SmartRename/smartrename ./plugins/smartrename
-	cp plugins/smartrename/manifest.yaml plugins/smartrename/icon.png bin/plugins-linux-amd64/SmartRename/
-	rm -rf bin/plugins-linux-amd64/SmartRename/ui/dist && mkdir -p bin/plugins-linux-amd64/SmartRename/ui && cp -R plugins/smartrename/ui/dist bin/plugins-linux-amd64/SmartRename/ui/
-	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o bin/plugins-linux-amd64/WeChatForward/wechatforward ./plugins/wechatforward
-	cp plugins/wechatforward/manifest.yaml plugins/wechatforward/icon.png bin/plugins-linux-amd64/WeChatForward/
-	rm -rf bin/plugins-linux-amd64/WeChatForward/ui/dist && mkdir -p bin/plugins-linux-amd64/WeChatForward/ui && cp -R plugins/wechatforward/ui/dist bin/plugins-linux-amd64/WeChatForward/ui/
+	@rm -rf bin/plugins-linux-amd64
+	@for p in $(PLUGINS); do \
+		id=$$(awk -F': *' '/^id:/{gsub(/\r|["'\'']/, "", $$2); print $$2; exit}' "plugins/$$p/manifest.yaml"); \
+		bin=$$(awk -F': *' '/^binary:/{gsub(/\r|["'\'']/, "", $$2); print $$2; exit}' "plugins/$$p/manifest.yaml"); \
+		test -n "$$id" && test -n "$$bin" || { echo "invalid manifest: plugins/$$p/manifest.yaml" >&2; exit 1; }; \
+		mkdir -p "bin/plugins-linux-amd64/$$id/ui"; \
+		CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags "-s -w" -o "bin/plugins-linux-amd64/$$id/$$bin" "./plugins/$$p" || exit 1; \
+		cp "plugins/$$p/manifest.yaml" "bin/plugins-linux-amd64/$$id/"; \
+		for extra in icon.png LICENSE COPYING.GPLv3 NOTICE; do \
+			[ -f "plugins/$$p/$$extra" ] && cp "plugins/$$p/$$extra" "bin/plugins-linux-amd64/$$id/" || true; \
+		done; \
+		rm -rf "bin/plugins-linux-amd64/$$id/ui/dist" && cp -R "plugins/$$p/ui/dist" "bin/plugins-linux-amd64/$$id/ui/"; \
+	done
 
 unraid-hot-plugins: build-linux
-	@echo "[unraid-hot-plugins] 正在同步 9 款插件至 $(UNRAID_HOST):$(UNRAID_CONFIG_DIR)/plugins/..."
-	@tar -C bin/plugins-linux-amd64 -cf - . | ssh $(UNRAID_HOST) 'set -e; tar -C $(UNRAID_CONFIG_DIR)/plugins -xf - && chown -R 99:100 $(UNRAID_CONFIG_DIR)/plugins/AutoSignIn $(UNRAID_CONFIG_DIR)/plugins/CureTMDbAnime $(UNRAID_CONFIG_DIR)/plugins/DoubanRankPlus $(UNRAID_CONFIG_DIR)/plugins/EmbyUserManager $(UNRAID_CONFIG_DIR)/plugins/FeishuWebhook $(UNRAID_CONFIG_DIR)/plugins/RankSubscribe $(UNRAID_CONFIG_DIR)/plugins/SeedCleaner $(UNRAID_CONFIG_DIR)/plugins/SmartRename $(UNRAID_CONFIG_DIR)/plugins/WeChatForward 2>/dev/null || true'
+	@ids=$$(ls -1 bin/plugins-linux-amd64 | tr '\n' ' '); \
+	count=$$(ls -1 bin/plugins-linux-amd64 | wc -l | tr -d ' '); \
+	echo "[unraid-hot-plugins] 正在同步 $$count 款插件 ($$ids) 至 $(UNRAID_HOST):$(UNRAID_CONFIG_DIR)/plugins/..."; \
+	tar -C bin/plugins-linux-amd64 -cf - . | ssh $(UNRAID_HOST) "set -e; tar -C $(UNRAID_CONFIG_DIR)/plugins -xf - && for d in $$ids; do chown -R 99:100 $(UNRAID_CONFIG_DIR)/plugins/\$$d 2>/dev/null || true; done"
 	@echo "[unraid-hot-plugins] 同步完成（在插件页重载或重启容器即生效）"
 
 pack: build-ui
@@ -74,7 +62,7 @@ pack: build-ui
 		"$(MP_NEO_BIN)" plugin pack \
 			--out dist \
 			--targets "linux/amd64,linux/arm64,linux/arm/v7,darwin/arm64" \
-			--base-url "https://github.com/4Nest/moviepilot-neo-go-plugins/releases/download/plugins-dist" \
+			--base-url "$(REGISTRY_BASE_URL)" \
 			--registry registry.json \
 			--registry-name "MoviePilot 官方插件源" \
 			--sign-key "$${HOME}/.config/moviepilot-neo/official-registry.ed25519" \
