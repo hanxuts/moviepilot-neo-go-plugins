@@ -1,6 +1,53 @@
 {
   "schema_version": 1,
   "name": "MoviePilot 官方插件源",
-  "updated_at": "2026-12-20T01:35:10Z",
-  "plugins": []
+  "updated_at": "2026-12-20T02:10:58Z",
+  "plugins": [
+    {
+      "id": "CureTMDbAnime",
+      "name": "CTMDbA 番剧分季修正",
+      "version": "1.0.0",
+      "api_version": 1,
+      "runtime": "binary",
+      "description": "将 TMDb 合并季番剧拆分为多季，同步修正搜索、订阅与整理的季集编号；需要宿主 metadata.tmdb 与 media.correct 能力。",
+      "author": "Attente (Go port)",
+      "author_url": "https://github.com/wikrin",
+      "icon": "icon.png",
+      "label": "番剧,元数据,分季",
+      "min_core_version": "1.0.3",
+      "permissions": [
+        "config:read",
+        "config:write",
+        "metadata:read",
+        "ui:esm"
+      ],
+      "hooks": [
+        "metadata.tmdb",
+        "media.correct"
+      ],
+      "requires": {},
+      "artifacts": {
+        "darwin/arm64": {
+          "url": "https://github.com/hanxuts/moviepilot-neo-go-plugins/releases/download/plugins-dist/CureTMDbAnime-1.0.0-darwin-arm64.tar.gz",
+          "sha256": "8445f47f8fd61fc40a9fc2c2569360eeeb864ad0d315a313c819c5c5b09059cd",
+          "size": 4042610
+        },
+        "linux/amd64": {
+          "url": "https://github.com/hanxuts/moviepilot-neo-go-plugins/releases/download/plugins-dist/CureTMDbAnime-1.0.0-linux-amd64.tar.gz",
+          "sha256": "ab4de38adbaa1c25184383d42552df1b783dd56925c38e28a67179a5f0e2ffe2",
+          "size": 4267438
+        },
+        "linux/arm/v7": {
+          "url": "https://github.com/hanxuts/moviepilot-neo-go-plugins/releases/download/plugins-dist/CureTMDbAnime-1.0.0-linux-armv7.tar.gz",
+          "sha256": "99553648c076618a8675ed90452eec432f91594bfea7f14793bb99fb3d809b14",
+          "size": 4144640
+        },
+        "linux/arm64": {
+          "url": "https://github.com/hanxuts/moviepilot-neo-go-plugins/releases/download/plugins-dist/CureTMDbAnime-1.0.0-linux-arm64.tar.gz",
+          "sha256": "f3de2d7ac5c218beb95162726a4febadea3c19c5ba8a2ccac30590273a4fd69d",
+          "size": 3925763
+        }
+      }
+    }
+  ]
 }
