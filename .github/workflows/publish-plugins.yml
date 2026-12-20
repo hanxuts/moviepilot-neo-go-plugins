@@ -160,15 +160,36 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag || 'plugins-dist' }}
         run: |
           set -euo pipefail
-          if gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" /tmp/official-plugins-dist/*.tar.gz --repo "${{ github.repository }}" --clobber
-          else
+          REPO="${{ github.repository }}"
+          if ! gh release view "$RELEASE_TAG" --repo "$REPO" >/dev/null 2>&1; then
             gh release create "$RELEASE_TAG" /tmp/official-plugins-dist/*.tar.gz \
-              --repo "${{ github.repository }}" \
+              --repo "$REPO" \
               --target main \
               --latest=false \
               --title "Official Plugins Distribution" \
               --notes "MoviePilot-Neo-Go 官方插件多架构分发包（由插件商店按需下载安装与独立升级）。"
+            exit 0
+          fi
+          gh api "repos/$REPO/releases/tags/$RELEASE_TAG" > /tmp/existing-release.json
+          TO_UPLOAD=()
+          for file in /tmp/official-plugins-dist/*.tar.gz; do
+            name="$(basename "$file")"
+            local_sha="$(sha256sum "$file" | awk '{print $1}')"
+            exists="$(jq -r --arg name "$name" '[.assets[] | select(.name == $name)] | length' /tmp/existing-release.json)"
+            if [ "$exists" -eq 0 ]; then
+              TO_UPLOAD+=("$file")
+              continue
+            fi
+            remote_sha="$(jq -r --arg name "$name" '.assets[] | select(.name == $name) | (.digest // "") | sub("^sha256:"; "")' /tmp/existing-release.json | head -n 1)"
+            if [ "$remote_sha" != "$local_sha" ]; then
+              echo "ERROR: Release 资产 $name 已存在且内容不同（远端 ${remote_sha:-<unknown>}，本地 $local_sha）。" >&2
+              echo "禁止覆盖已发布版本资产；请提升 manifest.yaml 版本号后重新发布。" >&2
+              exit 1
+            fi
+            echo "Skip existing identical asset: $name"
+          done
+          if [ "${#TO_UPLOAD[@]}" -gt 0 ]; then
+            gh release upload "$RELEASE_TAG" "${TO_UPLOAD[@]}" --repo "$REPO"
           fi
 
       - name: Commit or open PR for updated signed registry index
