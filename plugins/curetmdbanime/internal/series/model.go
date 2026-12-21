@@ -242,6 +242,13 @@ func parseReference(raw map[string]any, kind string) (*reference, error) {
 		if !ok || n < 0 || n > maxSeasons || seen[n] {
 			return nil, fmt.Errorf("invalid or duplicate reference season")
 		}
+		if kind == "tvdb" && n == 0 {
+			// Host TVDB references include official specials as season 0.
+			// Upstream TVDB season splitting ignores them; virtual specials
+			// must stay on the original TMDB season and never consume
+			// regular episode slots from the split timeline.
+			continue
+		}
 		seen[n] = true
 		count := 0
 		if v, exists := s["episode_count"]; exists {
