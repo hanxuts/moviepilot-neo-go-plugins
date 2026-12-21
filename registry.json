@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "name": "MoviePilot 官方插件源",
-  "updated_at": "2026-12-20T02:24:18Z",
+  "updated_at": "2026-12-21T03:10:14Z",
   "plugins": [
     {
       "id": "CureTMDbAnime",
       "name": "CTMDbA 番剧分季修正",
-      "version": "1.0.0",
+      "version": "1.0.1",
       "api_version": 1,
       "runtime": "binary",
       "description": "将 TMDb 合并季番剧拆分为多季，同步修正搜索、订阅与整理的季集编号；需要宿主 metadata.tmdb 与 media.correct 能力。",
@@ -28,24 +28,24 @@
       "requires": {},
       "artifacts": {
         "darwin/arm64": {
-          "url": "https://github.com/hanxuts/moviepilot-neo-go-plugins/releases/download/plugins-dist/CureTMDbAnime-1.0.0-darwin-arm64.tar.gz",
-          "sha256": "60d7cec4c4d4a889bc678dfb138e9760e2c849307f41cfd4bc664f256244a749",
-          "size": 4042619
+          "url": "https://github.com/hanxuts/moviepilot-neo-go-plugins/releases/download/plugins-dist/CureTMDbAnime-1.0.1-darwin-arm64.tar.gz",
+          "sha256": "25810e8a5807e0cf673617e8777d0abb48d7fa5fb7d7c0c963daa0f7cadb54b4",
+          "size": 4069262
         },
         "linux/amd64": {
-          "url": "https://github.com/hanxuts/moviepilot-neo-go-plugins/releases/download/plugins-dist/CureTMDbAnime-1.0.0-linux-amd64.tar.gz",
-          "sha256": "ba6a6eba429ca1fe41f9a34b162311d5b32ace25c25dc94c6470076cdbd49024",
-          "size": 4267444
+          "url": "https://github.com/hanxuts/moviepilot-neo-go-plugins/releases/download/plugins-dist/CureTMDbAnime-1.0.1-linux-amd64.tar.gz",
+          "sha256": "7421a8692aa679938833a725b3c73c928b1e9ec1fb2b0074bcbb61fb859c82d3",
+          "size": 4294102
         },
         "linux/arm/v7": {
-          "url": "https://github.com/hanxuts/moviepilot-neo-go-plugins/releases/download/plugins-dist/CureTMDbAnime-1.0.0-linux-armv7.tar.gz",
-          "sha256": "776f99fcecb74619597b07131d8a361d81188248492d1cbb00cb33d601e7d8c3",
-          "size": 4144779
+          "url": "https://github.com/hanxuts/moviepilot-neo-go-plugins/releases/download/plugins-dist/CureTMDbAnime-1.0.1-linux-armv7.tar.gz",
+          "sha256": "debaeb087dd973d6443b1f3015a8e0229d1abf39fb181aa22db5c524977e5158",
+          "size": 4170793
         },
         "linux/arm64": {
-          "url": "https://github.com/hanxuts/moviepilot-neo-go-plugins/releases/download/plugins-dist/CureTMDbAnime-1.0.0-linux-arm64.tar.gz",
-          "sha256": "8597e376b1942adb44306e7edb4a2fea4c2d0f3164a28d1c9befdf4f1c83a80c",
-          "size": 3925771
+          "url": "https://github.com/hanxuts/moviepilot-neo-go-plugins/releases/download/plugins-dist/CureTMDbAnime-1.0.1-linux-arm64.tar.gz",
+          "sha256": "dab77fe8c6350e2779794e700da0a42e5b6e0273591e8b81cfce9a3fc3d654c6",
+          "size": 3952779
         }
       }
     }
