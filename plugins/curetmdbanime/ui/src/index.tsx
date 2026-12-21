@@ -59,7 +59,7 @@ interface HistoryRecord {
   reason?: string; strategy?: string; stage?: string; count: number; counts?: Record<string, number>
   status?: string; result?: string
 }
-interface HistoryPage { items: HistoryRecord[]; total: number; page: number; page_size: number }
+interface HistoryPage { items: HistoryRecord[]; total: number; page: number; page_size: number; retention_days?: number }
 interface ServiceStatus {
   state?: string; mode?: string; active?: boolean; core_compatible?: boolean; error?: string
   address?: string; version?: string; installed_version?: string; health?: { version?: string }; cache?: unknown
@@ -438,6 +438,7 @@ export default function CureTMDbAnimePanel({ pluginId = 'CureTMDbAnime', sdk }: 
   const [historyReload, setHistoryReload] = useState(0)
   const [selected, setSelected] = useState<string[]>([])
   const [deleteIDs, setDeleteIDs] = useState<string[] | null>(null)
+  const [cleanupConfirm, setCleanupConfirm] = useState<'expired' | 'filtered' | null>(null)
   const [upstreamHistory, setUpstreamHistory] = useState<UpstreamHistory | null>(null)
   const [upstreamLoading, setUpstreamLoading] = useState(false)
   const [upstreamError, setUpstreamError] = useState('')
@@ -609,9 +610,10 @@ export default function CureTMDbAnimePanel({ pluginId = 'CureTMDbAnime', sdk }: 
       const { data } = envelope(await api.get(`${base}/history`, { page: historyPage, page_size: pageSize, query, status: historyStatus }))
       if (!mounted.current || seq !== historySeq.current) return
       if (!isRecord(data) || !Array.isArray(data.items) || typeof data.total !== 'number' || !Number.isInteger(data.total) || data.total < 0) throw new Error('修正历史响应格式无效。')
+      const retentionDays = typeof data.retention_days === 'number' && Number.isFinite(data.retention_days) ? data.retention_days : undefined
       const result: HistoryPage = { items: data.items.map(parseHistoryRecord), total: data.total,
         page: typeof data.page === 'number' ? data.page : historyPage,
-        page_size: typeof data.page_size === 'number' ? data.page_size : pageSize }
+        page_size: typeof data.page_size === 'number' ? data.page_size : pageSize, retention_days: retentionDays }
       if (mounted.current && seq === historySeq.current) setHistory(result)
     } catch (error) { if (mounted.current && seq === historySeq.current) { setHistory(null); setHistoryError(errorText(error, '修正历史加载失败。')) } }
     finally { if (mounted.current && seq === historySeq.current) setHistoryLoading(false) }
@@ -627,6 +629,21 @@ export default function CureTMDbAnimePanel({ pluginId = 'CureTMDbAnime', sdk }: 
       toast.success(message || '历史清理请求已完成')
     } catch (error) { if (mounted.current) { setDeleteIDs(null); setHistoryError(errorText(error, '修正历史清理失败。')) } }
     finally { mutation.current = false; if (mounted.current) setBusy(null) }
+  }
+  const cleanupHistory = async (scope: 'expired' | 'filtered') => {
+    if (mutation.current) return
+    mutation.current = true; setBusy(`cleanup_${scope}`); setHistoryError('')
+    try {
+      const { data, message } = envelope(await api.post(`${base}/cleanup_history`, {
+        scope, ...(scope === 'filtered' ? { query, result: historyStatus } : {}), confirmed: true,
+      }))
+      if (!mounted.current) return
+      setCleanupConfirm(null); setSelected([]); setHistoryPage(1); setHistoryReload(n => n + 1)
+      const deleted = isRecord(data) && typeof data.deleted === 'number' ? data.deleted : 0
+      toast.success(message || `已清理 ${deleted} 个资源`)
+    } catch (error) {
+      if (mounted.current) { setCleanupConfirm(null); setHistoryError(errorText(error, '修正历史清理失败。')) }
+    } finally { mutation.current = false; if (mounted.current) setBusy(null) }
   }
   const loadUpstreams = useCallback(async () => {
     const seq = ++upstreamSeq.current
@@ -835,7 +852,7 @@ export default function CureTMDbAnimePanel({ pluginId = 'CureTMDbAnime', sdk }: 
         <SettingRow title="按播出窗口推断季号" description="资源标题默认落入 S01 且有发布时间时，尝试匹配目标季播出窗口。默认关闭。" control={<Switch checked={draft.assume_season_by_window} onCheckedChange={(value: boolean) => updateConfig({ assume_season_by_window: value })} />} />
         <SettingRow title="制作周期切分间隔（天）" description="逐集播出间隔超过此值时划分为新制作周期。默认 70；范围 20–365。" control={<NumberInput value={draft.production_cycle_gap_days} min={20} max={365} onValueChange={(value: number) => updateConfig({ production_cycle_gap_days: value })} aria-label="制作周期切分间隔" />} />
         <SettingRow title="最新季越界宽限（集）" description="最新季边界的修正宽限。默认 2；范围 0–5，不制造不存在的剧集内容。" control={<NumberInput value={draft.grace_episodes} min={0} max={5} onValueChange={(value: number) => updateConfig({ grace_episodes: value })} aria-label="最新季越界宽限" />} />
-        <SettingRow title="历史保留资源数" description="相同资源聚合累计调用次数，超过上限清理较旧资源。默认 10000；范围 100–100000。" control={<NumberInput value={draft.history_max_records} min={100} max={100000} onValueChange={(value: number) => updateConfig({ history_max_records: value })} aria-label="历史保留资源数" />} />
+        <SettingRow title="历史保留资源数" description="相同资源聚合累计调用次数；超过 21 天自动过期，超过上限清理较旧资源。默认 10000；范围 100–100000。" control={<NumberInput value={draft.history_max_records} min={100} max={100000} onValueChange={(value: number) => updateConfig({ history_max_records: value })} aria-label="历史保留资源数" />} />
       </Surface>
     </fieldset>)}
 
@@ -879,7 +896,7 @@ export default function CureTMDbAnimePanel({ pluginId = 'CureTMDbAnime', sdk }: 
 
     {view === 'history' && <Surface padding="none" className="overflow-hidden">
       <div className="p-4 space-y-3">
-        <SectionHeader title="修正历史" description="按资源聚合的真实处理记录；查询和筛选覆盖服务端分页。" actions={<Button size="xs" variant="ghost" disabled={historyLoading || busy !== null || !history?.total} onClick={() => setDeleteIDs([...selected])}><Trash2 className="h-3.5 w-3.5" />{selected.length ? `删除选中 (${selected.length})` : '清空全部'}</Button>} />
+        <SectionHeader title="修正历史" description="按资源聚合的真实处理记录；默认保留最近 21 天，查询和筛选覆盖服务端分页。" actions={<div className="flex flex-wrap gap-2"><Button size="xs" variant="ghost" disabled={historyLoading || busy !== null} onClick={() => setCleanupConfirm('expired')}><Trash2 className="h-3.5 w-3.5" />清理过期</Button><Button size="xs" variant="ghost" disabled={historyLoading || busy !== null || !history?.total} onClick={() => setCleanupConfirm('filtered')}><Trash2 className="h-3.5 w-3.5" />删除筛选结果</Button><Button size="xs" variant="ghost" disabled={historyLoading || busy !== null || !history?.total} onClick={() => setDeleteIDs([...selected])}><Trash2 className="h-3.5 w-3.5" />{selected.length ? `删除选中 (${selected.length})` : '清空全部'}</Button></div>} />
         <form className="flex flex-wrap items-center gap-2" onSubmit={(event: FormEvent<HTMLFormElement>) => { event.preventDefault(); setHistoryPage(1); setQuery(queryInput.trim()); setHistoryReload(n => n + 1) }}><SearchInput size="sm" className="w-full max-w-[420px]" value={queryInput} onValueChange={setQueryInput} placeholder="搜索媒体名、原资源标题" aria-label="历史关键词" /><Button size="sm" type="submit" variant="secondary" disabled={historyLoading}>查询</Button><Select size="sm" className="w-40" value={historyStatus} options={RESULT_OPTIONS} onValueChange={(value: string) => { setHistoryPage(1); setHistoryStatus(value) }} aria-label="历史结果筛选" /><Select size="sm" className="w-32" value={String(pageSize)} options={[{ value: '20', label: '20 条 / 页' }, { value: '50', label: '50 条 / 页' }, { value: '100', label: '100 条 / 页' }]} onValueChange={(value: string) => { setHistoryPage(1); setPageSize(Number(value)) }} aria-label="历史每页条数" /></form>
         {historyError && <InlineNote tone="err">{historyError}</InlineNote>}
         {historyLoading && <p className="text-xs text-[var(--fg-muted)]">正在读取修正历史…</p>}
@@ -889,7 +906,7 @@ export default function CureTMDbAnimePanel({ pluginId = 'CureTMDbAnime', sdk }: 
         const filteredCount = historyStatus && typeof record.counts?.[historyStatus] === 'number' ? record.counts[historyStatus] : null
         return <tr className="border-b border-[var(--border-subtle)]" key={id}><td className="px-4 py-3 align-top"><Checkbox checked={selected.includes(id)} onCheckedChange={(checked: boolean | 'indeterminate') => setSelected(ids => checked === true ? [...ids.filter(value => value !== id), id] : ids.filter(value => value !== id))} aria-label={`选择 ${record.title || record.resource_title || id}`} /></td><td className="px-4 py-3 align-top"><div className="space-y-2"><p className="font-medium break-words">{record.title || '无媒体标题'}</p>{record.resource_title && <p className="text-[var(--fg-secondary)] break-words">{record.resource_title}</p>}<p className="text-[var(--fg-muted)]">{timeText(record.time)}{record.tmdb_id ? ` · TMDB ${record.tmdb_id}` : ''}</p>{record.stage && <Badge tone="neutral">{record.stage}</Badge>}</div></td><td className="px-4 py-3 align-top font-mono"><div className="space-y-2"><p>{rangeText(record.before)}</p><p>→ {rangeText(record.after)}</p></div></td><td className="px-4 py-3 align-top"><div className="space-y-2"><Badge tone={info.tone}>{info.label}</Badge><p className="tabular-nums">{filteredCount !== null ? `${filteredCount} 次（共 ${record.count} 次）` : `${record.count} 次`}</p></div></td><td className="px-4 py-3 align-top"><div className="space-y-2"><p className="break-words">{record.reason || '—'}</p>{record.strategy && <p className="text-[var(--fg-muted)] break-words">{record.strategy}</p>}</div></td></tr>
       })}</tbody></table></div> : <EmptyState title="暂无符合条件的修正历史" description="真实处理记录会在挂钩生效后产生，推演不会计入。" />)}
-      {history && <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-[var(--fg-muted)]">第 {history.page} / {totalPages} 页 · 共 {history.total} 条资源</span><div className="flex items-center gap-2"><Button size="sm" variant="ghost" disabled={historyPage <= 1 || historyLoading} onClick={() => setHistoryPage(page => page - 1)}>上一页</Button><Button size="sm" variant="ghost" disabled={historyPage >= totalPages || historyLoading} onClick={() => setHistoryPage(page => page + 1)}>下一页</Button></div></div>}
+      {history && <div className="px-4 py-3 flex flex-wrap items-center justify-between gap-2"><span className="text-xs text-[var(--fg-muted)]">第 {history.page} / {totalPages} 页 · 共 {history.total} 条资源{history.retention_days ? ` · 保留 ${history.retention_days} 天` : ''}</span><div className="flex items-center gap-2"><Button size="sm" variant="ghost" disabled={historyPage <= 1 || historyLoading} onClick={() => setHistoryPage(page => page - 1)}>上一页</Button><Button size="sm" variant="ghost" disabled={historyPage >= totalPages || historyLoading} onClick={() => setHistoryPage(page => page + 1)}>下一页</Button></div></div>}
     </Surface>}
 
     {view === 'upstreams' && <>
@@ -922,6 +939,7 @@ export default function CureTMDbAnimePanel({ pluginId = 'CureTMDbAnime', sdk }: 
     <ConfirmDialog open={resetOpen} onOpenChange={(open: boolean) => { if (busy !== 'reset') setResetOpen(open) }} title="恢复默认配置？" description="此操作会保存默认配置并覆盖当前配置及未保存修改。敏感字段的处理以服务返回结果为准。" confirmText="恢复默认配置" loading={busy === 'reset'} onConfirm={resetDefaults} />
     <ConfirmDialog open={controlConfirm !== null} onOpenChange={(open: boolean) => { if (!open && busy === null) setControlConfirm(null) }} title={controlConfirm === 'stop' ? '停止本地服务？' : '重启本地服务？'} description={controlConfirm === 'stop' ? '停止后生产挂钩不再生效，将恢复原始 TMDB 行为。' : '重启期间服务连接与生产挂钩可能暂时中断。'} confirmText={controlConfirm === 'stop' ? '停止服务' : '重启服务'} loading={busy === controlConfirm && busy !== null} onConfirm={async () => { if (controlConfirm) { await control(controlConfirm); if (mounted.current) setControlConfirm(null) } }} />
     <ConfirmDialog open={deleteIDs !== null} onOpenChange={(open: boolean) => { if (!open && busy !== 'delete') setDeleteIDs(null) }} title={deleteIDs?.length ? `删除选中的 ${deleteIDs.length} 条修正历史？` : '清空全部修正历史？'} description="删除后不可恢复，只移除处理历史，不改变当前映射、配置或真实媒体。" confirmText={deleteIDs?.length ? '删除选中记录' : '清空全部历史'} loading={busy === 'delete'} onConfirm={deleteHistory} />
+    <ConfirmDialog open={cleanupConfirm !== null} onOpenChange={(open: boolean) => { if (!open && busy !== 'cleanup_expired' && busy !== 'cleanup_filtered') setCleanupConfirm(null) }} title={cleanupConfirm === 'expired' ? '清理超过 21 天的修正历史？' : '删除当前筛选结果？'} description={cleanupConfirm === 'expired' ? '将删除所有超过 21 天的资源处理记录；不会改变当前映射、配置或真实媒体。' : `将删除当前筛选结果：关键词「${query || '全部'}」、结果「${historyStatus || '全部'}」${historyStatus ? '（仅移除该结果分类，其他分类与调用次数保留）' : '（移除匹配资源的全部分类）'}。此操作不可恢复。`} confirmText={cleanupConfirm === 'expired' ? '清理过期' : '删除筛选结果'} loading={busy === 'cleanup_expired' || busy === 'cleanup_filtered'} onConfirm={() => { if (cleanupConfirm) void cleanupHistory(cleanupConfirm) }} />
     <Dialog open={cacheOpen} onOpenChange={(open: boolean) => { if (busy !== 'clear_cache') setCacheOpen(open) }}><DialogContent size="sm"><DialogHeader><DialogTitle>清理映射缓存</DialogTitle><DialogDescription>指定 TMDB ID 或留空清理全部缓存。下次读取会重新构建，不删除修正历史。</DialogDescription></DialogHeader><DialogBody className="space-y-3"><Label htmlFor="ct-cache-id">TMDB ID（可选）</Label><Input id="ct-cache-id" value={cacheID} inputMode="numeric" onChange={(event: ChangeEvent<HTMLInputElement>) => { setCacheID(event.target.value); setCacheError('') }} />{cacheError && <InlineNote tone="err">{cacheError}</InlineNote>}</DialogBody><DialogFooter><Button size="sm" variant="ghost" disabled={busy === 'clear_cache'} onClick={() => setCacheOpen(false)}>取消</Button><Button size="sm" variant="danger" loading={busy === 'clear_cache'} onClick={() => void clearCache()}>清理缓存</Button></DialogFooter></DialogContent></Dialog>
     <Dialog open={logsOpen} onOpenChange={setLogsOpen}><DialogContent size="lg"><DialogHeader><DialogTitle>服务日志</DialogTitle><DialogDescription>服务返回的运行记录与宿主插件日志分别查看，不读取未公开的宿主日志或凭据。</DialogDescription></DialogHeader><DialogBody className="space-y-3">
       {logsError && <InlineNote tone="err">{logsError}</InlineNote>}{logsLoading && <p className="text-xs text-[var(--fg-muted)]">正在读取服务日志…</p>}

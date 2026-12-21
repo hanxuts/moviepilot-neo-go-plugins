@@ -388,6 +388,7 @@ function parseHistoryPage(data) {
     total: data.total,
     page: num(data.page, state.historyPage),
     page_size: num(data.page_size, state.historyPageSize),
+    retention_days: num(data.retention_days, null),
   }
 }
 
@@ -789,6 +790,33 @@ async function deleteHistory(ids) {
   }
 }
 
+async function cleanupHistory(scope) {
+  if (state.busy) return
+  state.busy = 'cleanup'
+  state.historyError = ''
+  render()
+  try {
+    const { data, message } = await api('cleanup_history', {
+      method: 'POST',
+      body: {
+        scope,
+        ...(scope === 'filtered' ? { query: state.historyQuery, result: state.historyStatus } : {}),
+        confirmed: true,
+      },
+    })
+    state.selected.clear()
+    state.historyPage = 1
+    const deleted = isRecord(data) && typeof data.deleted === 'number' ? data.deleted : 0
+    showToast(message || `已清理 ${deleted} 个资源`)
+    state.busy = ''
+    await loadHistory()
+  } catch (error) {
+    state.historyError = errorText(error, '修正历史清理失败。')
+    state.busy = ''
+    render()
+  }
+}
+
 function openConfirm(title, message, confirmLabel, onConfirm) {
   state.confirm = { title, message, confirmLabel, onConfirm }
   render()
@@ -1147,7 +1175,7 @@ function renderConfig() {
           <div class="ct-field"><label class="ct-label" for="ct-cycle-gap">制作周期切分间隔（天）</label><input class="ct-input" id="ct-cycle-gap" name="production_cycle_gap_days" type="number" min="20" max="365" value="${esc(d.production_cycle_gap_days)}" /><p class="ct-hint">默认 70；范围 20–365。</p></div>
           <div class="ct-field"><label class="ct-label" for="ct-grace">最新季越界宽限（集）</label><input class="ct-input" id="ct-grace" name="grace_episodes" type="number" min="0" max="5" value="${esc(d.grace_episodes)}" /><p class="ct-hint">默认 2；范围 0–5，不制造不存在的剧集内容。</p></div>
         </div>
-        <div class="ct-field"><label class="ct-label" for="ct-history-max">历史保留资源数</label><input class="ct-input" id="ct-history-max" name="history_max_records" type="number" min="100" max="100000" value="${esc(d.history_max_records)}" /><p class="ct-hint">默认 10000；范围 100–100000。</p></div>
+        <div class="ct-field"><label class="ct-label" for="ct-history-max">历史保留资源数</label><input class="ct-input" id="ct-history-max" name="history_max_records" type="number" min="100" max="100000" value="${esc(d.history_max_records)}" /><p class="ct-hint">超过 21 天自动过期；默认 10000；范围 100–100000。</p></div>
       </section>
     </fieldset>
     <div class="ct-form-footer">
@@ -1230,8 +1258,10 @@ function renderHistory() {
   const busy = Boolean(state.busy)
   return `<section class="ct-card">
     <div class="ct-card-head">
-      <div><h2 class="ct-card-title">修正历史</h2><p class="ct-card-desc">按资源聚合的真实处理记录；查询和筛选覆盖服务端分页。</p></div>
+      <div><h2 class="ct-card-title">修正历史</h2><p class="ct-card-desc">按资源聚合的真实处理记录；默认保留最近 21 天，查询和筛选覆盖服务端分页。</p></div>
       <div class="ct-card-head-actions">
+        <button class="ct-btn ct-btn-xs ct-btn-ghost" data-action="history-cleanup" data-scope="expired" ${state.historyLoading || busy ? 'disabled' : ''}>${icon('trash')}<span>清理过期</span></button>
+        <button class="ct-btn ct-btn-xs ct-btn-ghost" data-action="history-cleanup" data-scope="filtered" ${state.historyLoading || busy || !history || !history.total ? 'disabled' : ''}>${icon('trash')}<span>删除筛选结果</span></button>
         <button class="ct-btn ct-btn-xs ct-btn-ghost" data-action="history-delete" data-all="1" ${state.historyLoading || busy || !history || !history.total ? 'disabled' : ''}>${icon('trash')}<span>清空全部</span></button>
         <button class="ct-btn ct-btn-xs ct-btn-danger" data-action="history-delete" ${state.historyLoading || busy || state.selected.size === 0 ? 'disabled' : ''}>${icon('trash')}<span>删除选中 (${state.selected.size})</span></button>
       </div>
@@ -1280,7 +1310,7 @@ function renderHistory() {
         </tr>`
       }).join('')}</tbody></table></div>` : '<div class="ct-empty">暂无符合条件的修正历史。真实处理记录会在挂钩生效后产生，推演不会计入。</div>') : ''}
     ${history ? `<div class="ct-pagination">
-      <span class="ct-hint">第 ${esc(history.page)} / ${esc(totalPages)} 页 · 共 ${esc(history.total)} 条资源</span>
+      <span class="ct-hint">第 ${esc(history.page)} / ${esc(totalPages)} 页 · 共 ${esc(history.total)} 条资源${history.retention_days ? ` · 保留 ${esc(history.retention_days)} 天` : ''}</span>
       <div class="ct-row">
         <button class="ct-btn ct-btn-ghost ct-btn-xs" data-action="history-page" data-page="${history.page - 1}" ${history.page <= 1 || state.historyLoading ? 'disabled' : ''}>${icon('chevronLeft')}<span>上一页</span></button>
         <button class="ct-btn ct-btn-ghost ct-btn-xs" data-action="history-page" data-page="${history.page + 1}" ${history.page >= totalPages || state.historyLoading ? 'disabled' : ''}><span>下一页</span>${icon('chevronRight')}</button>
@@ -1464,6 +1494,9 @@ async function handleClick(event) {
     case 'history-delete':
       handleHistoryDelete(target.dataset.all === '1')
       return
+    case 'history-cleanup':
+      handleHistoryCleanup(target.dataset.scope === 'filtered' ? 'filtered' : 'expired')
+      return
     case 'logs-open':
       state.logsOpen = true
       state.logs = null
@@ -1536,6 +1569,18 @@ function handleHistoryDelete(all) {
     '删除后不可恢复，只移除处理历史，不改变当前映射、配置或真实媒体。',
     all ? '清空全部历史' : '删除选中记录',
     async () => { await deleteHistory(ids) },
+  )
+}
+
+function handleHistoryCleanup(scope) {
+  if (state.busy) return
+  const expired = scope === 'expired'
+  const filteredDescription = `将删除当前筛选结果：关键词「${state.historyQuery || '全部'}」、结果「${state.historyStatus || '全部'}」${state.historyStatus ? '（仅移除该结果分类，其他分类与调用次数保留）' : '（移除匹配资源的全部分类）'}。此操作不可恢复。`
+  openConfirm(
+    expired ? '清理超过 21 天的修正历史？' : '删除当前筛选结果？',
+    expired ? '将删除所有超过 21 天的资源处理记录；不会改变当前映射、配置或真实媒体。' : filteredDescription,
+    expired ? '清理过期' : '删除筛选结果',
+    async () => { await cleanupHistory(scope) },
   )
 }
 

@@ -26,7 +26,12 @@ import (
 )
 
 const pluginID = "CureTMDbAnime"
-const pluginVersion = "1.0.4"
+const pluginVersion = "1.0.5"
+
+const historyRetentionDays = 21
+const historyRetention = historyRetentionDays * 24 * time.Hour
+const upstreamSlotSeconds = 1800
+const upstreamSlotCount = 48
 
 type pluginHost interface {
 	ConfigSave(context.Context, map[string]any) error
@@ -178,7 +183,7 @@ func NewPlugin() *CureTMDbAnimePlugin {
 	return &CureTMDbAnimePlugin{cfg: DefaultConfig(), history: list.New(), historyIndex: make(map[string]*list.Element), subscribers: make(map[chan LogEntry]struct{}), now: time.Now}
 }
 func (p *CureTMDbAnimePlugin) Manifest() pluginsdk.Manifest {
-	return pluginsdk.Manifest{APIVersion: 1, Runtime: "binary", ID: pluginID, StorageNamespace: pluginID, Name: "CTMDbA 番剧分季修正", Version: pluginVersion, MinCoreVersion: "1.0.3", Description: "将 TMDb 合并季番剧拆分为多季，同步修正搜索、订阅与整理的季集编号。", Author: "Attente (Go port)", AuthorURL: "https://github.com/wikrin", Icon: "icon.png", Label: "番剧,元数据,分季", Order: 99, AuthLevel: 1, Binary: "curetmdbanime", Permissions: []string{pluginsdk.PermConfigRead, pluginsdk.PermConfigWrite, pluginsdk.PermMetadataRead, pluginsdk.PermUIESM}, Hooks: []string{pluginsdk.HookTMDBMetadata, pluginsdk.HookMediaCorrection}, SidebarNav: []pluginsdk.SidebarNavItem{{NavKey: "main", Title: "番剧分季修正", Icon: "clapperboard", Section: "automation", Permission: "manage", Order: 35}}, CronJobs: []pluginsdk.CronJobSpec{{ID: "upstream-monitor", Name: "上游连通性监测", Expr: "0 */30 * * * *", Description: "每半小时记录一次上游状态，保留最近 24 小时"}}, UI: pluginsdk.UISpec{Mode: pluginsdk.RenderModeHybrid, ESMEntry: "ui/dist/index.mjs", IframeEntry: "ui/panel.html", MountProtocol: "legacy_react"}, HTTPProxy: pluginsdk.HTTPProxySpec{Enabled: true, MaxBodyMB: 1, MaxConcurrency: 8}}
+	return pluginsdk.Manifest{APIVersion: 1, Runtime: "binary", ID: pluginID, StorageNamespace: pluginID, Name: "CTMDbA 番剧分季修正", Version: pluginVersion, MinCoreVersion: "1.0.3", Description: "将 TMDb 合并季番剧拆分为多季，同步修正搜索、订阅与整理的季集编号。", Author: "Attente (Go port)", AuthorURL: "https://github.com/wikrin", Icon: "icon.png", Label: "番剧,元数据,分季", Order: 99, AuthLevel: 1, Binary: "curetmdbanime", Permissions: []string{pluginsdk.PermConfigRead, pluginsdk.PermConfigWrite, pluginsdk.PermMetadataRead, pluginsdk.PermUIESM}, Hooks: []string{pluginsdk.HookTMDBMetadata, pluginsdk.HookMediaCorrection}, SidebarNav: []pluginsdk.SidebarNavItem{{NavKey: "main", Title: "番剧分季修正", Icon: "clapperboard", Section: "automation", Permission: "manage", Order: 35}}, CronJobs: []pluginsdk.CronJobSpec{{ID: "upstream-monitor", Name: "上游连通性监测", Expr: "*/30 * * * *", Description: "每半小时记录一次上游状态，保留最近 24 小时"}, {ID: "history-cleanup", Name: "修正历史清理", Expr: "0 */6 * * *", Description: "每 6 小时清理超过 21 天的修正历史"}}, UI: pluginsdk.UISpec{Mode: pluginsdk.RenderModeHybrid, ESMEntry: "ui/dist/index.mjs", IframeEntry: "ui/panel.html", MountProtocol: "legacy_react"}, HTTPProxy: pluginsdk.HTTPProxySpec{Enabled: true, MaxBodyMB: 1, MaxConcurrency: 8}}
 }
 func (p *CureTMDbAnimePlugin) UISchema(context.Context) (*pluginsdk.UISchema, error) {
 	manifest := p.Manifest()
@@ -247,6 +252,7 @@ func (p *CureTMDbAnimePlugin) Init(ctx context.Context, host *pluginsdk.HostClie
 		}
 	}
 	saved, found, e := loadState(req.DataDir)
+	prunedHistory := false
 	if e != nil {
 		p.log("warn", "读取修正历史失败: "+e.Error())
 	} else if found && saved.Schema == 1 {
@@ -263,7 +269,10 @@ func (p *CureTMDbAnimePlugin) Init(ctx context.Context, host *pluginsdk.HostClie
 			}
 			p.historyIndex[record.ID] = p.history.PushFront(record)
 		}
+		before := p.history.Len()
+		p.pruneExpiredHistoryLocked(p.now().UTC())
 		p.trimHistoryLocked()
+		prunedHistory = p.history.Len() != before
 		p.stats = saved.Stats
 		if saved.Fingerprint == p.fingerprint {
 			p.upstreamHistory = saved.UpstreamHistory
@@ -272,6 +281,9 @@ func (p *CureTMDbAnimePlugin) Init(ctx context.Context, host *pluginsdk.HostClie
 		p.mu.Unlock()
 	}
 	p.startWorker()
+	if prunedHistory {
+		p.markDirty()
+	}
 	return &pluginsdk.InitResponse{OK: true, Enabled: p.isActive(), Message: message, SidebarNav: p.Manifest().SidebarNav, CronJobs: p.Manifest().CronJobs}, nil
 }
 func (p *CureTMDbAnimePlugin) Stop(context.Context) error {
@@ -361,7 +373,8 @@ func (p *CureTMDbAnimePlugin) OnMediaCorrection(ctx context.Context, req plugins
 func (p *CureTMDbAnimePlugin) record(show *correction.Show, req pluginsdk.MediaCorrectionRequest, decision correction.Decision) {
 	sum := sha256.Sum256([]byte(strconv.Itoa(req.TMDBID) + "\x00" + req.Title + "\x00" + req.Subtitle))
 	id := hex.EncodeToString(sum[:16])
-	now := p.now().UTC().Format(time.RFC3339Nano)
+	nowTime := p.now().UTC()
+	now := nowTime.Format(time.RFC3339Nano)
 	p.mu.Lock()
 	count := int64(1)
 	counts := make(map[string]int64, 4)
@@ -391,6 +404,7 @@ func (p *CureTMDbAnimePlugin) record(show *correction.Show, req pluginsdk.MediaC
 		p.stats.UpdatedCalls++
 		p.stats.LastHitAt = now
 	}
+	p.pruneExpiredHistoryLocked(nowTime)
 	p.trimHistoryLocked()
 	p.mu.Unlock()
 	p.markDirty()
@@ -401,6 +415,187 @@ func (p *CureTMDbAnimePlugin) trimHistoryLocked() {
 		delete(p.historyIndex, last.Value.(HistoryRecord).ID)
 		p.history.Remove(last)
 	}
+}
+func parseHistoryTime(value string) (time.Time, bool) {
+	if value == "" {
+		return time.Time{}, false
+	}
+	parsed, err := time.Parse(time.RFC3339Nano, value)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return parsed, true
+}
+func historyExpired(record HistoryRecord, now time.Time) bool {
+	parsed, ok := parseHistoryTime(record.Time)
+	return ok && parsed.Before(now.Add(-historyRetention))
+}
+func (p *CureTMDbAnimePlugin) pruneExpiredHistoryLocked(now time.Time) int {
+	// Records are kept newest-first, so an unexpired tail means nothing expired.
+	if back := p.history.Back(); back != nil {
+		oldest := back.Value.(HistoryRecord)
+		if parsed, ok := parseHistoryTime(oldest.Time); !ok || !parsed.Before(now.Add(-historyRetention)) {
+			return 0
+		}
+	}
+	removed := 0
+	for e := p.history.Front(); e != nil; {
+		next := e.Next()
+		record := e.Value.(HistoryRecord)
+		if historyExpired(record, now) {
+			delete(p.historyIndex, record.ID)
+			p.history.Remove(e)
+			removed++
+		}
+		e = next
+	}
+	return removed
+}
+func normalizeHistoryResult(value string) string {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "all" {
+		return ""
+	}
+	return value
+}
+func validHistoryResult(value string) bool {
+	switch value {
+	case "", "changed", "unchanged", "skipped", "failed":
+		return true
+	}
+	return false
+}
+func historyMatches(record HistoryRecord, needle, result string) bool {
+	if needle != "" && !strings.Contains(strings.ToLower(record.Title+" "+record.ResourceTitle+" "+strconv.Itoa(record.TMDBID)), needle) {
+		return false
+	}
+	return result == "" || record.Counts[result] > 0
+}
+func historyResultNewer(candidate, best HistoryResult, candidateStatus, bestStatus, preferred string) bool {
+	candidateTime, candidateOK := parseHistoryTime(candidate.Time)
+	bestTime, bestOK := parseHistoryTime(best.Time)
+	if candidateOK && bestOK {
+		if !candidateTime.Equal(bestTime) {
+			return candidateTime.After(bestTime)
+		}
+	} else if candidate.Time != best.Time {
+		return candidate.Time > best.Time
+	}
+	if candidateStatus == preferred {
+		return true
+	}
+	if bestStatus == preferred {
+		return false
+	}
+	return candidateStatus < bestStatus
+}
+func latestHistoryResult(record HistoryRecord) (string, HistoryResult) {
+	bestStatus := ""
+	var best HistoryResult
+	first := true
+	for status, result := range record.Results {
+		if first || historyResultNewer(result, best, status, bestStatus, record.Status) {
+			bestStatus, best, first = status, result, false
+		}
+	}
+	return bestStatus, best
+}
+func refreshHistorySummary(record *HistoryRecord) {
+	status, result := latestHistoryResult(*record)
+	record.Status = status
+	record.Time = result.Time
+	record.Before = result.Before
+	record.After = result.After
+	record.Updated = result.Updated
+	record.Reason = result.Reason
+	record.Strategy = result.Strategy
+	record.Stage = result.Stage
+}
+func (p *CureTMDbAnimePlugin) sortHistoryLocked() {
+	if p.history.Len() < 2 {
+		return
+	}
+	records := make([]HistoryRecord, 0, p.history.Len())
+	for e := p.history.Front(); e != nil; e = e.Next() {
+		records = append(records, e.Value.(HistoryRecord))
+	}
+	sort.SliceStable(records, func(i, j int) bool {
+		left, leftOK := parseHistoryTime(records[i].Time)
+		right, rightOK := parseHistoryTime(records[j].Time)
+		if leftOK && rightOK {
+			return left.After(right)
+		}
+		if leftOK != rightOK {
+			return leftOK
+		}
+		return records[i].Time > records[j].Time
+	})
+	p.history.Init()
+	p.historyIndex = make(map[string]*list.Element, len(records))
+	for _, record := range records {
+		p.historyIndex[record.ID] = p.history.PushBack(record)
+	}
+}
+func (p *CureTMDbAnimePlugin) cleanupHistoryLocked(scope, query, result string, now time.Time) (deleted, deletedResults, deletedCalls int) {
+	needle := strings.ToLower(strings.TrimSpace(query))
+	partial := false
+	for e := p.history.Front(); e != nil; {
+		next := e.Next()
+		record := e.Value.(HistoryRecord)
+		matched := false
+		switch scope {
+		case "all":
+			matched = true
+		case "expired":
+			matched = historyExpired(record, now)
+		case "filtered":
+			matched = historyMatches(record, needle, result)
+		}
+		if !matched {
+			e = next
+			continue
+		}
+		if scope == "filtered" && result != "" {
+			count := record.Counts[result]
+			if count <= 0 {
+				e = next
+				continue
+			}
+			deleted++
+			deletedResults++
+			deletedCalls += int(count)
+			delete(record.Counts, result)
+			delete(record.Results, result)
+			record.Count -= count
+			if record.Count <= 0 || len(record.Counts) == 0 {
+				delete(p.historyIndex, record.ID)
+				p.history.Remove(e)
+			} else {
+				refreshHistorySummary(&record)
+				e.Value = record
+				partial = true
+			}
+		} else {
+			deleted++
+			for _, count := range record.Counts {
+				deletedResults++
+				deletedCalls += int(count)
+			}
+			if len(record.Counts) == 0 {
+				deletedCalls += int(record.Count)
+				for range record.Results {
+					deletedResults++
+				}
+			}
+			delete(p.historyIndex, record.ID)
+			p.history.Remove(e)
+		}
+		e = next
+	}
+	if partial {
+		p.sortHistoryLocked()
+	}
+	return deleted, deletedResults, deletedCalls
 }
 func (p *CureTMDbAnimePlugin) startWorker() {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -542,8 +737,13 @@ func (p *CureTMDbAnimePlugin) overview() map[string]any {
 		state = "degraded"
 	}
 	history := make([]HistoryRecord, 0, 30)
+	now := p.now().UTC()
 	for e := p.history.Front(); e != nil && len(history) < 30; e = e.Next() {
-		history = append(history, e.Value.(HistoryRecord))
+		record := e.Value.(HistoryRecord)
+		if historyExpired(record, now) {
+			continue
+		}
+		history = append(history, record)
 	}
 	result := map[string]any{"config": cfg.public(), "status": map[string]any{"state": state, "mode": cfg.ServiceMode, "error": p.error, "active": active, "core_compatible": p.compatible, "controllable": cfg.ServiceMode == "local", "address": cfg.ExternalURL}, "stats": p.stats, "history": history, "upstreams": append([]ProbeItem{}, p.upstreams...)}
 	p.mu.RUnlock()
@@ -561,7 +761,7 @@ func (p *CureTMDbAnimePlugin) HandleAction(ctx context.Context, req *pluginsdk.A
 	if method == "" {
 		method = http.MethodGet
 	}
-	mutating := action == "save_config" || action == "reset_defaults" || action == "control" || action == "clear_history" || action == "probe" || action == "simulate"
+	mutating := action == "save_config" || action == "reset_defaults" || action == "control" || action == "clear_history" || action == "cleanup_history" || action == "probe" || action == "simulate"
 	adminOnly := mutating || action == "logs"
 	if mutating && method != http.MethodPost {
 		return pluginsdk.JSON(http.StatusMethodNotAllowed, pluginsdk.APIResponse{Message: "此操作需要 POST"})
@@ -626,6 +826,46 @@ func (p *CureTMDbAnimePlugin) HandleAction(ctx context.Context, req *pluginsdk.A
 		p.mu.Unlock()
 		p.markDirty()
 		return pluginsdk.OK(p.historyPage(nil))
+	case "cleanup_history":
+		var body struct {
+			Scope     string `json:"scope"`
+			Query     string `json:"query"`
+			Result    string `json:"result"`
+			Status    string `json:"status"`
+			Confirmed bool   `json:"confirmed"`
+		}
+		if err := req.DecodeJSON(&body); err != nil {
+			return pluginsdk.Fail("请求格式错误")
+		}
+		if !body.Confirmed {
+			return pluginsdk.Fail("请确认历史清理范围")
+		}
+		scope := strings.ToLower(strings.TrimSpace(body.Scope))
+		if scope == "" {
+			scope = "expired"
+		}
+		if scope != "expired" && scope != "filtered" && scope != "all" {
+			return pluginsdk.Fail("未知历史清理范围")
+		}
+		result := body.Result
+		if strings.TrimSpace(result) == "" {
+			result = body.Status
+		}
+		result = normalizeHistoryResult(result)
+		if !validHistoryResult(result) {
+			return pluginsdk.Fail("未知历史结果分类")
+		}
+		p.mu.Lock()
+		deleted, deletedResults, deletedCalls := p.cleanupHistoryLocked(scope, body.Query, result, p.now().UTC())
+		p.mu.Unlock()
+		if deleted > 0 {
+			p.markDirty()
+		}
+		message := fmt.Sprintf("已清理 %d 个资源（%d 类结果，%d 次调用）", deleted, deletedResults, deletedCalls)
+		if deleted == 0 {
+			message = "没有可清理的修正历史"
+		}
+		return pluginsdk.OK(map[string]any{"scope": scope, "deleted": deleted, "deleted_results": deletedResults, "deleted_calls": deletedCalls}, message)
 	case "probe":
 		items, err := p.probe(ctx)
 		if err != nil {
@@ -641,7 +881,10 @@ func (p *CureTMDbAnimePlugin) HandleAction(ctx context.Context, req *pluginsdk.A
 		p.mu.RLock()
 		items := append([]ProbeRecord{}, p.upstreamHistory...)
 		p.mu.RUnlock()
-		return pluginsdk.OK(map[string]any{"items": items})
+		now := p.now().UTC()
+		end := (now.Unix()/upstreamSlotSeconds + 1) * upstreamSlotSeconds
+		start := end - upstreamSlotCount*upstreamSlotSeconds
+		return pluginsdk.OK(map[string]any{"items": items, "window_start": start, "window_end": end, "interval_seconds": upstreamSlotSeconds, "window_hours": upstreamSlotCount * upstreamSlotSeconds / 3600})
 	case "logs":
 		cfg, backend, _ := p.snapshotBackend()
 		if cfg.ServiceMode == "external" {
@@ -868,21 +1111,19 @@ func (p *CureTMDbAnimePlugin) historyPage(query map[string]string) map[string]an
 		page = 100000
 	}
 	needle := strings.ToLower(strings.TrimSpace(query["query"]))
-	status := query["status"]
+	status := normalizeHistoryResult(query["status"])
 	offset := (page - 1) * size
 	items := make([]HistoryRecord, 0, size)
 	total := 0
+	now := p.now().UTC()
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	for e := p.history.Front(); e != nil; e = e.Next() {
 		record := e.Value.(HistoryRecord)
-		if needle != "" && !strings.Contains(strings.ToLower(record.Title+" "+record.ResourceTitle+" "+strconv.Itoa(record.TMDBID)), needle) {
+		if historyExpired(record, now) || !historyMatches(record, needle, status) {
 			continue
 		}
-		if status != "" && status != "all" {
-			if record.Counts[status] == 0 {
-				continue
-			}
+		if status != "" {
 			result := record.Results[status]
 			record.Time = result.Time
 			record.Before = result.Before
@@ -898,7 +1139,7 @@ func (p *CureTMDbAnimePlugin) historyPage(query map[string]string) map[string]an
 		}
 		total++
 	}
-	return map[string]any{"items": items, "total": total, "page": page, "page_size": size}
+	return map[string]any{"items": items, "total": total, "page": page, "page_size": size, "retention_days": historyRetentionDays}
 }
 func (p *CureTMDbAnimePlugin) probe(ctx context.Context) ([]ProbeItem, error) {
 	p.mu.RLock()
@@ -1008,44 +1249,76 @@ func (p *CureTMDbAnimePlugin) probe(ctx context.Context) ([]ProbeItem, error) {
 	p.mu.Unlock()
 	return items, nil
 }
+func unknownProbeItems(message string, checked time.Time) []ProbeItem {
+	message = redact(message)
+	items := make([]ProbeItem, 0, 3)
+	for _, name := range []string{"tmdb", "tvdb", "bangumi"} {
+		items = append(items, ProbeItem{Name: name, State: "unknown", Message: message, CheckedAt: checked.UTC().Format(time.RFC3339Nano)})
+	}
+	return items
+}
 func (p *CureTMDbAnimePlugin) OnCron(ctx context.Context, id string) error {
+	if id == "history-cleanup" {
+		now := p.now().UTC()
+		p.mu.Lock()
+		removed := p.pruneExpiredHistoryLocked(now)
+		p.mu.Unlock()
+		if removed > 0 {
+			p.markDirty()
+		}
+		return nil
+	}
 	if id != "upstream-monitor" || !p.isActive() {
 		return nil
 	}
-	p.mu.RLock()
+	sampledAt := p.now().UTC()
+	slot := sampledAt.Unix() / upstreamSlotSeconds * upstreamSlotSeconds
+	p.mu.Lock()
 	generation := p.generation
-	p.mu.RUnlock()
-	items, err := p.probe(ctx)
-	if err != nil {
-		return err
+	for _, record := range p.upstreamHistory {
+		if record.Slot == slot {
+			p.mu.Unlock()
+			return nil
+		}
 	}
-	now := p.now().UTC()
-	slot := now.Unix() / 1800 * 1800
-	record := ProbeRecord{Slot: slot, Time: now.Format(time.RFC3339), CheckedAt: now.Format(time.RFC3339), Items: items}
+	p.mu.Unlock()
+	items, probeErr := p.probe(ctx)
+	checkedAt := p.now().UTC()
+	if probeErr != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		p.mu.RLock()
+		current := generation == p.generation
+		p.mu.RUnlock()
+		if !current {
+			return nil
+		}
+		message := redact(probeErr.Error())
+		p.log("warn", "上游自动监测失败: "+message)
+		items = unknownProbeItems(message, checkedAt)
+	}
+	record := ProbeRecord{Slot: slot, Time: checkedAt.Format(time.RFC3339), CheckedAt: checkedAt.Format(time.RFC3339), Items: items}
 	p.mu.Lock()
 	if generation != p.generation {
 		p.mu.Unlock()
 		return nil
 	}
-	replaced := false
-	for i := range p.upstreamHistory {
-		if p.upstreamHistory[i].Slot == slot {
-			p.upstreamHistory[i] = record
-			replaced = true
-			break
+	for _, existing := range p.upstreamHistory {
+		if existing.Slot == slot {
+			p.mu.Unlock()
+			return nil
 		}
 	}
-	if !replaced {
-		p.upstreamHistory = append(p.upstreamHistory, record)
-	}
-	p.pruneUpstreamsLocked(now)
+	p.upstreamHistory = append(p.upstreamHistory, record)
+	p.pruneUpstreamsLocked(checkedAt)
 	p.mu.Unlock()
 	p.markDirty()
 	return nil
 }
 func (p *CureTMDbAnimePlugin) pruneUpstreamsLocked(now time.Time) {
-	end := (now.Unix()/1800 + 1) * 1800
-	start := end - 48*1800
+	end := (now.Unix()/upstreamSlotSeconds + 1) * upstreamSlotSeconds
+	start := end - upstreamSlotCount*upstreamSlotSeconds
 	kept := p.upstreamHistory[:0]
 	for _, record := range p.upstreamHistory {
 		if record.Slot >= start && record.Slot < end {
