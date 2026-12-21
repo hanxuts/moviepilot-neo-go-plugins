@@ -3,7 +3,7 @@ runtime: binary
 id: CureTMDbAnime
 storage_namespace: CureTMDbAnime
 name: CTMDbA 番剧分季修正
-version: 1.0.0
+version: 1.0.1
 min_core_version: "1.0.3"
 description: 将 TMDb 合并季番剧拆分为多季，同步修正搜索、订阅与整理的季集编号；需要宿主 metadata.tmdb 与 media.correct 能力。
 author: Attente (Go port)
@@ -42,4 +42,5 @@ http_proxy:
 ui:
   mode: hybrid
   esm_entry: ui/dist/index.mjs
+  iframe_entry: ui/index.html
   mount_protocol: legacy_react

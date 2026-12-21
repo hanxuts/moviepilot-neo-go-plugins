@@ -26,7 +26,7 @@ import (
 )
 
 const pluginID = "CureTMDbAnime"
-const pluginVersion = "1.0.0"
+const pluginVersion = "1.0.1"
 
 type pluginHost interface {
 	ConfigSave(context.Context, map[string]any) error
@@ -178,7 +178,7 @@ func NewPlugin() *CureTMDbAnimePlugin {
 	return &CureTMDbAnimePlugin{cfg: DefaultConfig(), history: list.New(), historyIndex: make(map[string]*list.Element), subscribers: make(map[chan LogEntry]struct{}), now: time.Now}
 }
 func (p *CureTMDbAnimePlugin) Manifest() pluginsdk.Manifest {
-	return pluginsdk.Manifest{APIVersion: 1, Runtime: "binary", ID: pluginID, StorageNamespace: pluginID, Name: "CTMDbA 番剧分季修正", Version: pluginVersion, MinCoreVersion: "1.0.3", Description: "将 TMDb 合并季番剧拆分为多季，同步修正搜索、订阅与整理的季集编号。", Author: "Attente (Go port)", AuthorURL: "https://github.com/wikrin", Icon: "icon.png", Label: "番剧,元数据,分季", Order: 99, AuthLevel: 1, Binary: "curetmdbanime", Permissions: []string{pluginsdk.PermConfigRead, pluginsdk.PermConfigWrite, pluginsdk.PermMetadataRead, pluginsdk.PermUIESM}, Hooks: []string{pluginsdk.HookTMDBMetadata, pluginsdk.HookMediaCorrection}, SidebarNav: []pluginsdk.SidebarNavItem{{NavKey: "main", Title: "番剧分季修正", Icon: "clapperboard", Section: "automation", Permission: "manage", Order: 35}}, CronJobs: []pluginsdk.CronJobSpec{{ID: "upstream-monitor", Name: "上游连通性监测", Expr: "0 */30 * * * *", Description: "每半小时记录一次上游状态，保留最近 24 小时"}}, UI: pluginsdk.UISpec{Mode: pluginsdk.RenderModeHybrid, ESMEntry: "ui/dist/index.mjs", MountProtocol: "legacy_react"}, HTTPProxy: pluginsdk.HTTPProxySpec{Enabled: true, MaxBodyMB: 1, MaxConcurrency: 8}}
+	return pluginsdk.Manifest{APIVersion: 1, Runtime: "binary", ID: pluginID, StorageNamespace: pluginID, Name: "CTMDbA 番剧分季修正", Version: pluginVersion, MinCoreVersion: "1.0.3", Description: "将 TMDb 合并季番剧拆分为多季，同步修正搜索、订阅与整理的季集编号。", Author: "Attente (Go port)", AuthorURL: "https://github.com/wikrin", Icon: "icon.png", Label: "番剧,元数据,分季", Order: 99, AuthLevel: 1, Binary: "curetmdbanime", Permissions: []string{pluginsdk.PermConfigRead, pluginsdk.PermConfigWrite, pluginsdk.PermMetadataRead, pluginsdk.PermUIESM}, Hooks: []string{pluginsdk.HookTMDBMetadata, pluginsdk.HookMediaCorrection}, SidebarNav: []pluginsdk.SidebarNavItem{{NavKey: "main", Title: "番剧分季修正", Icon: "clapperboard", Section: "automation", Permission: "manage", Order: 35}}, CronJobs: []pluginsdk.CronJobSpec{{ID: "upstream-monitor", Name: "上游连通性监测", Expr: "0 */30 * * * *", Description: "每半小时记录一次上游状态，保留最近 24 小时"}}, UI: pluginsdk.UISpec{Mode: pluginsdk.RenderModeHybrid, ESMEntry: "ui/dist/index.mjs", IframeEntry: "ui/index.html", MountProtocol: "legacy_react"}, HTTPProxy: pluginsdk.HTTPProxySpec{Enabled: true, MaxBodyMB: 1, MaxConcurrency: 8}}
 }
 func (p *CureTMDbAnimePlugin) UISchema(context.Context) (*pluginsdk.UISchema, error) {
 	manifest := p.Manifest()
@@ -1056,7 +1056,54 @@ func (p *CureTMDbAnimePlugin) pruneUpstreamsLocked(now time.Time) {
 	sort.Slice(p.upstreamHistory, func(i, j int) bool { return p.upstreamHistory[i].Slot < p.upstreamHistory[j].Slot })
 }
 func (p *CureTMDbAnimePlugin) ServeProxyHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path != "/logs/stream" || r.Method != http.MethodGet {
+	if r.URL.Path == "/logs/stream" {
+		p.serveLogStream(w, r)
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20+1))
+	if err != nil {
+		http.Error(w, "请求体读取失败", http.StatusBadRequest)
+		return
+	}
+	if len(body) > 1<<20 {
+		http.Error(w, "请求体过大", http.StatusRequestEntityTooLarge)
+		return
+	}
+	query := make(map[string]string, len(r.URL.Query()))
+	for key, values := range r.URL.Query() {
+		if len(values) > 0 {
+			query[key] = values[0]
+		}
+	}
+	resp := p.HandleAction(r.Context(), &pluginsdk.ActionRequest{
+		Method:      r.Method,
+		Action:      r.URL.Path,
+		Query:       query,
+		Body:        body,
+		Actor:       r.Header.Get(pluginsdk.HeaderActor),
+		Role:        r.Header.Get(pluginsdk.HeaderRole),
+		IsSuperuser: strings.EqualFold(r.Header.Get(pluginsdk.HeaderIsSuperuser), "true"),
+		TraceID:     r.Header.Get(pluginsdk.HeaderTraceID),
+	})
+	if resp == nil {
+		http.NotFound(w, r)
+		return
+	}
+	contentType := resp.ContentType
+	if contentType == "" {
+		contentType = "application/json; charset=utf-8"
+	}
+	statusCode := resp.StatusCode
+	if statusCode == 0 {
+		statusCode = http.StatusOK
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.WriteHeader(statusCode)
+	_, _ = w.Write(resp.Body)
+}
+
+func (p *CureTMDbAnimePlugin) serveLogStream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
 		http.NotFound(w, r)
 		return
 	}

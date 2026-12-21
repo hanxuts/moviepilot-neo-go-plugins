@@ -45,6 +45,9 @@ build-linux: build-ui
 			[ -f "plugins/$$p/$$extra" ] && cp "plugins/$$p/$$extra" "bin/plugins-linux-amd64/$$id/" || true; \
 		done; \
 		rm -rf "bin/plugins-linux-amd64/$$id/ui/dist" && cp -R "plugins/$$p/ui/dist" "bin/plugins-linux-amd64/$$id/ui/"; \
+		for ui_file in index.html iframe.css iframe.js; do \
+			[ -f "plugins/$$p/ui/$$ui_file" ] && cp "plugins/$$p/ui/$$ui_file" "bin/plugins-linux-amd64/$$id/ui/" || true; \
+		done; \
 	done
 
 unraid-hot-plugins: build-linux
