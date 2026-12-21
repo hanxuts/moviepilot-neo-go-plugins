@@ -26,7 +26,7 @@ import (
 )
 
 const pluginID = "CureTMDbAnime"
-const pluginVersion = "1.0.1"
+const pluginVersion = "1.0.2"
 
 type pluginHost interface {
 	ConfigSave(context.Context, map[string]any) error
@@ -178,7 +178,7 @@ func NewPlugin() *CureTMDbAnimePlugin {
 	return &CureTMDbAnimePlugin{cfg: DefaultConfig(), history: list.New(), historyIndex: make(map[string]*list.Element), subscribers: make(map[chan LogEntry]struct{}), now: time.Now}
 }
 func (p *CureTMDbAnimePlugin) Manifest() pluginsdk.Manifest {
-	return pluginsdk.Manifest{APIVersion: 1, Runtime: "binary", ID: pluginID, StorageNamespace: pluginID, Name: "CTMDbA 番剧分季修正", Version: pluginVersion, MinCoreVersion: "1.0.3", Description: "将 TMDb 合并季番剧拆分为多季，同步修正搜索、订阅与整理的季集编号。", Author: "Attente (Go port)", AuthorURL: "https://github.com/wikrin", Icon: "icon.png", Label: "番剧,元数据,分季", Order: 99, AuthLevel: 1, Binary: "curetmdbanime", Permissions: []string{pluginsdk.PermConfigRead, pluginsdk.PermConfigWrite, pluginsdk.PermMetadataRead, pluginsdk.PermUIESM}, Hooks: []string{pluginsdk.HookTMDBMetadata, pluginsdk.HookMediaCorrection}, SidebarNav: []pluginsdk.SidebarNavItem{{NavKey: "main", Title: "番剧分季修正", Icon: "clapperboard", Section: "automation", Permission: "manage", Order: 35}}, CronJobs: []pluginsdk.CronJobSpec{{ID: "upstream-monitor", Name: "上游连通性监测", Expr: "0 */30 * * * *", Description: "每半小时记录一次上游状态，保留最近 24 小时"}}, UI: pluginsdk.UISpec{Mode: pluginsdk.RenderModeHybrid, ESMEntry: "ui/dist/index.mjs", IframeEntry: "ui/index.html", MountProtocol: "legacy_react"}, HTTPProxy: pluginsdk.HTTPProxySpec{Enabled: true, MaxBodyMB: 1, MaxConcurrency: 8}}
+	return pluginsdk.Manifest{APIVersion: 1, Runtime: "binary", ID: pluginID, StorageNamespace: pluginID, Name: "CTMDbA 番剧分季修正", Version: pluginVersion, MinCoreVersion: "1.0.3", Description: "将 TMDb 合并季番剧拆分为多季，同步修正搜索、订阅与整理的季集编号。", Author: "Attente (Go port)", AuthorURL: "https://github.com/wikrin", Icon: "icon.png", Label: "番剧,元数据,分季", Order: 99, AuthLevel: 1, Binary: "curetmdbanime", Permissions: []string{pluginsdk.PermConfigRead, pluginsdk.PermConfigWrite, pluginsdk.PermMetadataRead, pluginsdk.PermUIESM}, Hooks: []string{pluginsdk.HookTMDBMetadata, pluginsdk.HookMediaCorrection}, SidebarNav: []pluginsdk.SidebarNavItem{{NavKey: "main", Title: "番剧分季修正", Icon: "clapperboard", Section: "automation", Permission: "manage", Order: 35}}, CronJobs: []pluginsdk.CronJobSpec{{ID: "upstream-monitor", Name: "上游连通性监测", Expr: "0 */30 * * * *", Description: "每半小时记录一次上游状态，保留最近 24 小时"}}, UI: pluginsdk.UISpec{Mode: pluginsdk.RenderModeHybrid, ESMEntry: "ui/dist/index.mjs", IframeEntry: "ui/panel.html", MountProtocol: "legacy_react"}, HTTPProxy: pluginsdk.HTTPProxySpec{Enabled: true, MaxBodyMB: 1, MaxConcurrency: 8}}
 }
 func (p *CureTMDbAnimePlugin) UISchema(context.Context) (*pluginsdk.UISchema, error) {
 	manifest := p.Manifest()
