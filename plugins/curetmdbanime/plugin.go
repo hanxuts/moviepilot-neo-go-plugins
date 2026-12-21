@@ -26,7 +26,7 @@ import (
 )
 
 const pluginID = "CureTMDbAnime"
-const pluginVersion = "1.0.5"
+const pluginVersion = "1.0.6"
 
 const historyRetentionDays = 21
 const historyRetention = historyRetentionDays * 24 * time.Hour

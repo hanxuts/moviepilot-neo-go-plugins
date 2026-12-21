@@ -418,7 +418,9 @@ func (s *Service) split(ctx context.Context, id int, r *result, ref *reference) 
 		}
 		sourceEpisodes[key] = index
 	}
-	if ref.name != nil {
+	// TVDB/Bangumi references only supply season structure; their names may be
+	// untranslated and must not replace the host-localized TMDB title.
+	if ref.source == "curetmdb" && ref.name != nil {
 		r.show.Name = *ref.name
 	}
 	r.show.Source = ref.source
