@@ -26,7 +26,7 @@ import (
 )
 
 const pluginID = "CureTMDbAnime"
-const pluginVersion = "1.0.2"
+const pluginVersion = "1.0.3"
 
 type pluginHost interface {
 	ConfigSave(context.Context, map[string]any) error

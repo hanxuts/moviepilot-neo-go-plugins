@@ -392,16 +392,14 @@ export default function CureTMDbAnimePanel({ pluginId = 'CureTMDbAnime', sdk }: 
     DialogDescription, DialogBody, DialogFooter, MetricTile: HostMetricTile,
   } = ui
   const { Activity, Play, Pause, RefreshCw, RotateCcw, ScrollText, Trash2, FlaskConical, Search } = lucide
-  const MetricTile = HostMetricTile || (({ label, value, hint, tone }: { label: ReactNode; value: ReactNode; hint?: ReactNode; tone?: string }) => (
-    <Surface padding="sm">
-      <div className="flex items-center justify-between gap-2">
-        <p className="text-xs text-[var(--fg-muted)]">{label}</p>
-        {tone && tone !== 'neutral' && <Badge tone={tone}>{tone === 'ok' ? '正常' : tone === 'err' ? '异常' : '注意'}</Badge>}
-      </div>
-      <p className="text-2xl tabular-nums">{value}</p>
-      {hint && <p className="text-xs text-[var(--fg-muted)]">{hint}</p>}
+  const MetricTile = HostMetricTile || (({ label, value, hint, tone }: { label: ReactNode; value: ReactNode; hint?: ReactNode; tone?: string }) => {
+    const valueTone = tone === 'ok' ? 'text-[var(--status-ok)]' : tone === 'err' ? 'text-[var(--status-err)]' : tone === 'warn' ? 'text-[var(--status-warn)]' : tone === 'info' ? 'text-[var(--status-info)]' : 'text-[var(--fg-primary)]'
+    return <Surface padding="sm">
+      <p className="text-xs font-medium text-[var(--fg-muted)]">{label}</p>
+      <p className={`mt-1.5 text-[20px] font-semibold leading-7 tracking-[-0.02em] tabular-nums break-words ${valueTone}`}>{value}</p>
+      {hint && <p className="mt-1 text-xs leading-4 text-[var(--fg-muted)] break-words">{hint}</p>}
     </Surface>
-  ))
+  })
   const base = `plugin/${encodeURIComponent(pluginId)}/action`
   const mounted = useRef(true)
   const overviewSeq = useRef(0), historySeq = useRef(0), mappingSeq = useRef(0)
@@ -688,6 +686,51 @@ export default function CureTMDbAnimePanel({ pluginId = 'CureTMDbAnime', sdk }: 
       </Well>
     })}</div> : <p className="text-xs text-[var(--fg-muted)]">尚无上游检测结果。</p>
   }
+  const renderCacheState = (cache: unknown) => {
+    if (!isRecord(cache)) return <p className="text-xs font-mono break-all">{String(cache)}</p>
+    const inner = isRecord(cache.cache) ? cache.cache : cache
+    const source = isRecord(cache.source) ? cache.source : null
+    const failures = isRecord(cache.failures) ? Object.keys(cache.failures).length : Array.isArray(cache.failures) ? cache.failures.length : 0
+    const cacheState = typeof cache.state === 'string' ? statusInfo(cache.state) : null
+    const sourceState = source && typeof source.state === 'string' ? statusInfo(source.state) : null
+    const count = typeof inner.count === 'number' ? inner.count : null
+    const building = typeof inner.building === 'number' ? inner.building : null
+    const priorityRaw = Array.isArray(cache.reference_priority) ? cache.reference_priority : typeof cache.reference_priority === 'string' ? cache.reference_priority.split(',') : []
+    const priority = priorityRaw.map(value => String(value || '').trim()).filter(Boolean).map(value => {
+      const lower = value.toLowerCase()
+      return lower === 'tvdb' ? 'TVDB' : lower === 'bangumi' ? 'Bangumi' : value
+    }).join(' → ')
+    const cells: { label: string; value: string; hint?: string }[] = []
+    if (count !== null) cells.push({ label: '映射缓存', value: `${count} 条`, hint: building ? `正在构建 ${building} 条` : '已缓存剧集映射' })
+    else if (typeof cache.cached_shows === 'number') cells.push({ label: '映射缓存', value: `${cache.cached_shows} 条`, hint: '外部服务缓存' })
+    if (typeof cache.bangumi_use_proxy === 'boolean') cells.push({ label: 'Bangumi 代理', value: cache.bangumi_use_proxy ? '已启用' : '未启用', hint: cache.bangumi_use_proxy ? '通过宿主受控能力桥访问' : '直接访问 Bangumi API' })
+    if (priority) cells.push({ label: '分季参照顺序', value: priority, hint: 'CureTMDb 固定优先' })
+    if (isRecord(cache.failures) || Array.isArray(cache.failures)) cells.push({ label: '缓存失败记录', value: `${failures} 项`, hint: failures ? '最近构建存在失败项' : '暂无失败项' })
+    const sourceLoadedFalse = source && source.loaded === false && (typeof source.last_success !== 'string' || source.last_success.startsWith('0001-01-01'))
+    return <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="text-xs font-medium text-[var(--fg-secondary)]">缓存状态</span>
+        {cacheState && <Badge tone={cacheState.tone}>{cacheState.label}</Badge>}
+      </div>
+      {typeof cache.error === 'string' && cache.error && <InlineNote tone="err">{cache.error}</InlineNote>}
+      {cells.length > 0 && <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">{cells.map((cell, index) => <div key={index} className="min-w-0"><p className="text-xs font-medium text-[var(--fg-secondary)]">{cell.label}</p><p className="mt-0.5 text-xs break-words">{cell.value}</p>{cell.hint && <p className="mt-0.5 text-xs text-[var(--fg-muted)] break-words">{cell.hint}</p>}</div>)}</div>}
+      {source && <div className="flex flex-wrap items-center gap-2">
+        <span className="text-xs font-medium text-[var(--fg-secondary)]">分季数据源</span>
+        {typeof source.configured === 'boolean' && <Badge tone={source.configured ? 'ok' : 'neutral'}>{source.configured ? '已配置源' : '未配置源'}</Badge>}
+        {typeof source.loaded === 'boolean' && <Badge tone={source.loaded ? 'ok' : 'neutral'}>{source.loaded ? '数据源已加载' : '数据源未加载'}</Badge>}
+        {source.stale === true && <Badge tone="warn">数据源已过期</Badge>}
+        {typeof source.entries === 'number' && <Badge tone="neutral">{source.entries} 条目</Badge>}
+        {sourceState && typeof source.state === 'string' && <Badge tone={sourceState.tone}>{sourceState.label}</Badge>}
+        {typeof source.last_success === 'string' && !source.last_success.startsWith('0001-01-01') && <span className="text-xs text-[var(--fg-muted)]">上次成功 {timeText(source.last_success)}</span>}
+      </div>}
+      {sourceLoadedFalse && <p className="text-xs text-[var(--fg-muted)]">尚未成功加载</p>}
+      {source && typeof source.error === 'string' && source.error && <InlineNote tone="err">{source.error}</InlineNote>}
+      <details className="text-xs text-[var(--fg-muted)]">
+        <summary className="cursor-pointer">查看原始缓存数据</summary>
+        <pre className="mt-2 overflow-auto whitespace-pre-wrap break-words rounded-[10px] bg-[var(--field-bg)] p-3 font-mono text-xs leading-5 text-[var(--fg-secondary)]" style={{ maxHeight: 220 }}>{JSON.stringify(cache, null, 2)}</pre>
+      </details>
+    </div>
+  }
 
   return <div className="space-y-4">
     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -722,8 +765,8 @@ export default function CureTMDbAnimePanel({ pluginId = 'CureTMDbAnime', sdk }: 
               <div><Label>连接方式 / 地址</Label><p className="text-xs font-mono break-all">{external ? status.address || overview.config.external_url || '未配置' : '本地内嵌服务，不暴露独立 TCP 监听'}</p></div>
               <div><Label>核心兼容性</Label><Badge tone={status.core_compatible === true ? 'ok' : status.core_compatible === false ? 'err' : 'neutral'}>{status.core_compatible === true ? '支持所需挂钩' : status.core_compatible === false ? '缺少所需挂钩' : '未知'}</Badge></div>
               {(status.version || status.installed_version || status.health?.version) && <div><Label>服务版本</Label><p className="text-xs font-mono">{status.version || status.installed_version || status.health?.version}</p></div>}
-              {status.cache !== undefined && status.cache !== null && <div><Label>缓存状态</Label><p className="text-xs font-mono break-all">{typeof status.cache === 'object' ? JSON.stringify(status.cache) : String(status.cache)}</p></div>}
             </div>
+            {status.cache !== undefined && status.cache !== null && <div className="pt-3 border-t border-[var(--border-hairline)]">{renderCacheState(status.cache)}</div>}
           </Well>
           {external && <InlineNote tone="info">外部服务的启动、停止及重启由部署工具管理。插件不读取或转发宿主 TMDB 凭据，外部连接使用插件自行配置的令牌与可选 TMDB API Key。</InlineNote>}
           <div className="flex flex-wrap items-center gap-2">
